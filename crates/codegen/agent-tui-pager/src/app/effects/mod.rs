@@ -61,6 +61,40 @@ fn send_runtime_event(result: TaskResult) {
     }
 }
 
+fn send_external_live_event(
+    agent_id: super::agent::AgentId,
+    prompt_id: &str,
+    chunk: crate::runtime_backend::ExternalLiveEvent,
+) {
+    match chunk {
+        crate::runtime_backend::ExternalLiveEvent::Text(text) if !text.is_empty() => {
+            send_runtime_event(TaskResult::ExternalRuntimeTextDelta {
+                agent_id,
+                prompt_id: Some(prompt_id.to_string()),
+                text,
+            });
+        }
+        crate::runtime_backend::ExternalLiveEvent::Text(_) => {}
+        crate::runtime_backend::ExternalLiveEvent::ToolUse { id, name, command } => {
+            send_runtime_event(TaskResult::ExternalRuntimeToolUse {
+                agent_id,
+                prompt_id: Some(prompt_id.to_string()),
+                id,
+                name,
+                command,
+            });
+        }
+        crate::runtime_backend::ExternalLiveEvent::ToolResult { id, content } => {
+            send_runtime_event(TaskResult::ExternalRuntimeToolResult {
+                agent_id,
+                prompt_id: Some(prompt_id.to_string()),
+                id,
+                content,
+            });
+        }
+    }
+}
+
 pub(crate) struct RuntimeEventTxGuard;
 
 impl Drop for RuntimeEventTxGuard {
@@ -1187,16 +1221,9 @@ pub(crate) fn execute(
                     let info = external_session_info(&session_id, fallback_cwd);
                     let delta_agent = agent_id;
                     let delta_prompt = prompt_id.clone();
-                    let on_delta: Option<Box<dyn FnMut(&str) + Send>> =
-                        Some(Box::new(move |chunk: &str| {
-                            if chunk.is_empty() {
-                                return;
-                            }
-                            send_runtime_event(TaskResult::ExternalRuntimeTextDelta {
-                                agent_id: delta_agent,
-                                prompt_id: Some(delta_prompt.clone()),
-                                text: chunk.to_string(),
-                            });
+                    let on_delta: Option<Box<dyn FnMut(crate::runtime_backend::ExternalLiveEvent) + Send>> =
+                        Some(Box::new(move |chunk| {
+                            send_external_live_event(delta_agent, &delta_prompt, chunk);
                         }));
                     let result = match agent_tui_shell::session::persistence::append_external_runtime_message(
                         &info,
@@ -1339,16 +1366,9 @@ pub(crate) fn execute(
                         let info = external_session_info(&session_id, fallback_cwd);
                         let delta_agent = agent_id;
                         let delta_prompt = prompt_id.clone();
-                        let on_delta: Option<Box<dyn FnMut(&str) + Send>> =
-                            Some(Box::new(move |chunk: &str| {
-                                if chunk.is_empty() {
-                                    return;
-                                }
-                                send_runtime_event(TaskResult::ExternalRuntimeTextDelta {
-                                    agent_id: delta_agent,
-                                    prompt_id: Some(delta_prompt.clone()),
-                                    text: chunk.to_string(),
-                                });
+                        let on_delta: Option<Box<dyn FnMut(crate::runtime_backend::ExternalLiveEvent) + Send>> =
+                            Some(Box::new(move |chunk| {
+                                send_external_live_event(delta_agent, &delta_prompt, chunk);
                             }));
                         match agent_tui_shell::session::persistence::append_external_runtime_message(
                             &info,

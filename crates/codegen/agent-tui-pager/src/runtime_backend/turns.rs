@@ -67,7 +67,21 @@ pub async fn run_external_turn_keyed_with_permission(
     run_external_turn_keyed_with_delta(runtime, text, sticky_key, permission_mode, None).await
 }
 
-/// Like [`run_external_turn_keyed_with_permission`], with a live text sink.
+/// Live chunk from a vendor harness while a turn is still running.
+pub enum ExternalLiveEvent {
+    Text(String),
+    ToolUse {
+        id: String,
+        name: String,
+        command: String,
+    },
+    ToolResult {
+        id: String,
+        content: String,
+    },
+}
+
+/// Like [`run_external_turn_keyed_with_permission`], with a live event sink.
 /// Lazar/Claude/Hermes call it while the child streams; Codex while
 /// `item/agentMessage/delta` notifications arrive.
 pub async fn run_external_turn_keyed_with_delta(
@@ -75,7 +89,7 @@ pub async fn run_external_turn_keyed_with_delta(
     text: String,
     sticky_key: Option<String>,
     permission_mode: RuntimePermissionMode,
-    on_delta: Option<Box<dyn FnMut(&str) + Send>>,
+    on_delta: Option<Box<dyn FnMut(ExternalLiveEvent) + Send>>,
 ) -> Result<String, String> {
     let Some(registry_key) = sticky_key
         .as_deref()
@@ -125,7 +139,7 @@ async fn run_external_turn_inner(
     text: String,
     sticky_key: Option<String>,
     permission_mode: RuntimePermissionMode,
-    on_delta: Option<Box<dyn FnMut(&str) + Send>>,
+    on_delta: Option<Box<dyn FnMut(ExternalLiveEvent) + Send>>,
 ) -> Result<String, String> {
     match runtime {
         RuntimeBackend::Grok => {
@@ -144,7 +158,7 @@ async fn run_external_turn_inner(
             let mut on_delta = on_delta.unwrap_or_else(|| Box::new(|_| {}));
             let result = pool
                 .start_text_turn_with_delta(text, model, sticky_key.as_deref(), perm, move |c| {
-                    on_delta(c)
+                    on_delta(ExternalLiveEvent::Text(c.to_string()))
                 })
                 .await
                 .map_err(|e| format!("Claude turn failed: {e}"))?;
@@ -185,7 +199,7 @@ async fn run_external_turn_inner(
                 &thread_id,
                 turn_id,
                 std::time::Duration::from_secs(600),
-                move |c| on_delta(c),
+                move |c| on_delta(ExternalLiveEvent::Text(c.to_string())),
             )
             .await
             .map_err(|e| format!("Codex turn failed: {e}"))
@@ -202,12 +216,22 @@ async fn run_external_turn_inner(
             };
             let mut on_delta = on_delta.unwrap_or_else(|| Box::new(|_| {}));
             let result = pool
-                .start_text_turn_with_delta(
+                .start_text_turn_with_events(
                     &text,
                     model.as_deref(),
                     sticky_key.as_deref(),
                     perm,
-                    move |chunk| on_delta(chunk),
+                    move |ev| match ev {
+                        agent_tui_lazar_runtime::LazarLiveEvent::Text(t) => {
+                            on_delta(ExternalLiveEvent::Text(t));
+                        }
+                        agent_tui_lazar_runtime::LazarLiveEvent::ToolUse { id, name, command } => {
+                            on_delta(ExternalLiveEvent::ToolUse { id, name, command });
+                        }
+                        agent_tui_lazar_runtime::LazarLiveEvent::ToolResult { id, content } => {
+                            on_delta(ExternalLiveEvent::ToolResult { id, content });
+                        }
+                    },
                 )
                 .await
                 .map_err(|e| format!("Lazar turn failed: {e}"))?;
@@ -227,7 +251,7 @@ async fn run_external_turn_inner(
             let mut on_delta = on_delta.unwrap_or_else(|| Box::new(|_| {}));
             let result = pool
                 .start_text_turn_with_delta(&text, model_ref, sticky_key.as_deref(), perm, move |c| {
-                    on_delta(c)
+                    on_delta(ExternalLiveEvent::Text(c.to_string()))
                 })
                 .await
                 .map_err(|e| format!("Hermes turn failed: {e}"))?;

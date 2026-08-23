@@ -2645,6 +2645,34 @@ pub(crate) async fn run(
             Some(join_result) = tasks.join_next() => {
                 match join_result {
                     Ok(result) => {
+                        // Live vendor deltas share an unbounded channel with
+                        // this JoinSet. If stdout dumps at process exit, the
+                        // turn-done result can win the select before those
+                        // events are dispatched — paint them first.
+                        if matches!(
+                            result,
+                            TaskResult::ExternalRuntimeTurnDone { .. }
+                        ) {
+                            let mut quit = false;
+                            while let Ok(ev) = runtime_event_rx.try_recv() {
+                                let effs = dispatch::dispatch(
+                                    Action::TaskComplete(ev),
+                                    &mut app,
+                                );
+                                if process_effects(
+                                    effs,
+                                    &mut tasks,
+                                    &mut app,
+                                    &progress_tx,
+                                ) {
+                                    quit = true;
+                                    break;
+                                }
+                            }
+                            if quit {
+                                break;
+                            }
+                        }
                         let agent_loading = session_load_agent_id(&result)
                             .is_some_and(|id| {
                                 app.agents

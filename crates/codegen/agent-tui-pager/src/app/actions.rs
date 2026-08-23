@@ -2550,6 +2550,21 @@ pub enum TaskResult {
         prompt_id: Option<String>,
         text: String,
     },
+    /// Live vendor tool start (Lazar `tool_use`) — paints an execute chip.
+    ExternalRuntimeToolUse {
+        agent_id: AgentId,
+        prompt_id: Option<String>,
+        id: String,
+        name: String,
+        command: String,
+    },
+    /// Live vendor tool result (Lazar `tool_result`) — fills the execute chip.
+    ExternalRuntimeToolResult {
+        agent_id: AgentId,
+        prompt_id: Option<String>,
+        id: String,
+        content: String,
+    },
     /// External runtime (Codex / Claude / Lazar / Hermes) finished a turn.
     /// User prompt is already in scrollback; this injects the assistant text
     /// (or an error) and closes the turn like [`TaskResult::PromptResponse`].

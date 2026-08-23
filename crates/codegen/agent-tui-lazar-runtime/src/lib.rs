@@ -7,9 +7,11 @@
 //! ```
 //!
 //! It emits JSONL events on stdout (`text_delta`, `tool_use`, `tool_result`,
-//! `text_done`, `error`, …). The kernel owns providers, model config, auth,
-//! tools, and skills; this crate only runs turns and parses the event stream.
-//! It never modifies the kernel.
+//! `text_done`, `error`, …). This crate streams `text_delta` live and forwards
+//! `tool_use` / `tool_result` as structured live events so the pager can paint
+//! execute chips. The kernel owns providers, model config, auth, tools, and
+//! skills; this crate only runs turns and parses the event stream. It never
+//! modifies the kernel.
 //!
 //! Session continuity lives kernel-side: reusing `--session <id>` makes the
 //! kernel prepend prior turns from its own `logs/sessions/<id>.jsonl`.
@@ -94,6 +96,9 @@ pub struct PoolConfig {
     /// (`$LAZAR_HOME`, default `~/lazar`) so it resolves skills/hooks/memory/
     /// sessions exactly as its own launcher does.
     pub cwd: Option<PathBuf>,
+    /// Kernel `--cwd`: bash tools run here (the TUI project). Distinct from
+    /// [`Self::cwd`], which is the process directory for skill/session lookup.
+    pub tool_cwd: Option<PathBuf>,
     /// Per-turn wall clock timeout. Default 10 minutes.
     pub turn_timeout: Duration,
     /// Default model id (kernel `--model`). Re-resolved per turn when `None`.
@@ -105,6 +110,7 @@ impl Default for PoolConfig {
         Self {
             lazar_bin: PathBuf::from("lazar"),
             cwd: None,
+            tool_cwd: None,
             turn_timeout: DEFAULT_TURN_TIMEOUT,
             default_model: None,
         }
@@ -114,10 +120,25 @@ impl Default for PoolConfig {
 /// Result of one lazar turn.
 #[derive(Debug, Clone)]
 pub struct LazarTurnResult {
-    /// Concatenated assistant text (`text_delta` events).
+    /// Concatenated assistant text (`text_delta` only; tools are live events).
     pub text: String,
     /// Kernel session id used for this turn.
     pub session_id: String,
+}
+
+/// Live event from `lazar --output-format stream-json`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LazarLiveEvent {
+    Text(String),
+    ToolUse {
+        id: String,
+        name: String,
+        command: String,
+    },
+    ToolResult {
+        id: String,
+        content: String,
+    },
 }
 
 #[derive(Default)]
@@ -189,12 +210,13 @@ impl LazarRuntimePool {
         sticky_key: Option<&str>,
         permission_mode: PermissionMode,
     ) -> Result<LazarTurnResult> {
-        self.start_text_turn_with_delta(prompt, model, sticky_key, permission_mode, |_| {})
+        self.start_text_turn_with_events(prompt, model, sticky_key, permission_mode, |_| {})
             .await
     }
 
     /// Same as [`Self::start_text_turn_keyed_with_permission`], calling
-    /// `on_delta` for each non-empty `text_delta` as it arrives.
+    /// `on_delta` for each non-empty `text_delta`. Tool events are ignored
+    /// (use [`Self::start_text_turn_with_events`] for chips).
     pub async fn start_text_turn_with_delta(
         &self,
         prompt: &str,
@@ -202,6 +224,30 @@ impl LazarRuntimePool {
         sticky_key: Option<&str>,
         permission_mode: PermissionMode,
         mut on_delta: impl FnMut(&str) + Send,
+    ) -> Result<LazarTurnResult> {
+        self.start_text_turn_with_events(
+            prompt,
+            model,
+            sticky_key,
+            permission_mode,
+            |ev| {
+                if let LazarLiveEvent::Text(t) = ev {
+                    on_delta(&t);
+                }
+            },
+        )
+        .await
+    }
+
+    /// Same as [`Self::start_text_turn_keyed_with_permission`], forwarding
+    /// live `text_delta` / `tool_use` / `tool_result` as they arrive.
+    pub async fn start_text_turn_with_events(
+        &self,
+        prompt: &str,
+        model: Option<&str>,
+        sticky_key: Option<&str>,
+        permission_mode: PermissionMode,
+        mut on_event: impl FnMut(LazarLiveEvent) + Send,
     ) -> Result<LazarTurnResult> {
         if prompt.len() > MAX_ARG_PROMPT_BYTES {
             return Err(LazarRuntimeError::PromptTooLarge {
@@ -228,6 +274,9 @@ impl LazarRuntimePool {
             cmd.arg("--model").arg(m);
         }
         cmd.arg("--session").arg(&session_id);
+        if let Some(tool_cwd) = &self.config.tool_cwd {
+            cmd.arg("--cwd").arg(tool_cwd);
+        }
         cmd.arg("-p").arg(prompt);
         if permission_mode == PermissionMode::AlwaysApprove {
             cmd.arg("--no-sandbox");
@@ -287,9 +336,15 @@ impl LazarRuntimePool {
                         match classify_stream_json_line(&line) {
                             StreamJsonAction::TextDelta(t) if !t.is_empty() => {
                                 reply.push_str(&t);
-                                on_delta(&t);
+                                on_event(LazarLiveEvent::Text(t));
                             }
                             StreamJsonAction::TextDelta(_) => {}
+                            StreamJsonAction::ToolUse { id, name, command } => {
+                                on_event(LazarLiveEvent::ToolUse { id, name, command });
+                            }
+                            StreamJsonAction::ToolResult { id, content } => {
+                                on_event(LazarLiveEvent::ToolResult { id, content });
+                            }
                             StreamJsonAction::Error(msg) => {
                                 turn_error = Some(msg);
                                 break;
@@ -356,6 +411,15 @@ pub fn discover_active_model() -> Option<String> {
 pub enum StreamJsonAction {
     Ignore,
     TextDelta(String),
+    ToolUse {
+        id: String,
+        name: String,
+        command: String,
+    },
+    ToolResult {
+        id: String,
+        content: String,
+    },
     Error(String),
 }
 
@@ -368,6 +432,22 @@ pub fn classify_stream_json_line(line: &str) -> StreamJsonAction {
         Some("text_delta") => {
             StreamJsonAction::TextDelta(v["text"].as_str().unwrap_or("").to_string())
         }
+        Some("tool_use") => StreamJsonAction::ToolUse {
+            id: v["id"].as_str().unwrap_or("tool").to_string(),
+            name: v["name"].as_str().unwrap_or("execute").to_string(),
+            command: tool_command(&v),
+        },
+        Some("tool_result") => StreamJsonAction::ToolResult {
+            id: v["tool_use_id"]
+                .as_str()
+                .or_else(|| v["id"].as_str())
+                .unwrap_or("tool")
+                .to_string(),
+            content: truncate_chars(
+                v["content"].as_str().unwrap_or("").trim_end(),
+                TOOL_RESULT_PREVIEW_CHARS,
+            ),
+        },
         Some("error") => StreamJsonAction::Error(
             v["message"]
                 .as_str()
@@ -376,6 +456,44 @@ pub fn classify_stream_json_line(line: &str) -> StreamJsonAction {
         ),
         _ => StreamJsonAction::Ignore,
     }
+}
+
+const TOOL_RESULT_PREVIEW_CHARS: usize = 4000;
+
+fn tool_command(v: &Value) -> String {
+    if let Some(c) = v["input"]["command"].as_str() {
+        return c.trim().to_string();
+    }
+    match &v["command"] {
+        Value::String(s) => unwrap_shell_command(s),
+        Value::Object(obj) => obj
+            .get("command")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string(),
+        _ => String::new(),
+    }
+}
+
+fn unwrap_shell_command(raw: &str) -> String {
+    if let Ok(v) = serde_json::from_str::<Value>(raw)
+        && let Some(c) = v["command"].as_str()
+        && !c.is_empty()
+    {
+        return c.to_string();
+    }
+    raw.trim().to_string()
+}
+
+fn truncate_chars(s: &str, max: usize) -> String {
+    let count = s.chars().count();
+    if count <= max {
+        return s.to_string();
+    }
+    let mut out: String = s.chars().take(max).collect();
+    out.push_str(&format!("\n… ({} more chars)", count - max));
+    out
 }
 
 /// Strip `#` price/ctx annotations and surrounding whitespace from a model id.
@@ -708,13 +826,70 @@ mod tests {
             StreamJsonAction::Error("nope".into())
         );
         assert_eq!(
-            classify_stream_json_line(r#"{"type":"tool_use","name":"bash"}"#),
-            StreamJsonAction::Ignore
-        );
-        assert_eq!(
             classify_stream_json_line("not-json"),
             StreamJsonAction::Ignore
         );
+        assert_eq!(
+            classify_stream_json_line(r#"{"type":"invoke_start","model":"kimi"}"#),
+            StreamJsonAction::Ignore
+        );
+    }
+
+    #[test]
+    fn classify_tool_use_extracts_command() {
+        assert_eq!(
+            classify_stream_json_line(
+                r#"{"type":"tool_use","id":"t1","name":"execute","input":{"command":"ls -la"}}"#
+            ),
+            StreamJsonAction::ToolUse {
+                id: "t1".into(),
+                name: "execute".into(),
+                command: "ls -la".into(),
+            }
+        );
+        assert_eq!(
+            classify_stream_json_line(r#"{"type":"tool_use","name":"bash"}"#),
+            StreamJsonAction::ToolUse {
+                id: "tool".into(),
+                name: "bash".into(),
+                command: String::new(),
+            }
+        );
+        assert_eq!(
+            classify_stream_json_line(
+                r#"{"type":"tool_use","name":"bash","command":"{\"command\":\"cat foo\"}"}"#
+            ),
+            StreamJsonAction::ToolUse {
+                id: "tool".into(),
+                name: "bash".into(),
+                command: "cat foo".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn classify_tool_result_extracts_content() {
+        assert_eq!(
+            classify_stream_json_line(
+                r#"{"type":"tool_result","tool_use_id":"t1","content":"ok\n"}"#
+            ),
+            StreamJsonAction::ToolResult {
+                id: "t1".into(),
+                content: "ok".into(),
+            }
+        );
+        let long = "x".repeat(TOOL_RESULT_PREVIEW_CHARS + 10);
+        let line = serde_json::json!({"type":"tool_result","content": long}).to_string();
+        match classify_stream_json_line(&line) {
+            StreamJsonAction::ToolResult { content, .. } => {
+                assert!(content.contains("… (10 more chars)"), "{content}");
+                assert_eq!(
+                    content.chars().filter(|c| *c == 'x').count(),
+                    TOOL_RESULT_PREVIEW_CHARS
+                );
+            }
+            other => panic!("expected ToolResult, got {other:?}"),
+        }
     }
 
     #[test]

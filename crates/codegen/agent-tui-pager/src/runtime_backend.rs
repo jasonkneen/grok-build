@@ -17,8 +17,9 @@ use std::sync::{Arc, RwLock};
 
 mod turns;
 pub use turns::{
-    RuntimePermissionMode, cancel_external_turn, run_external_turn, run_external_turn_keyed,
-    run_external_turn_keyed_with_delta, run_external_turn_keyed_with_permission,
+    ExternalLiveEvent, RuntimePermissionMode, cancel_external_turn, run_external_turn,
+    run_external_turn_keyed, run_external_turn_keyed_with_delta,
+    run_external_turn_keyed_with_permission,
 };
 
 /// Which harness handles user turns.
@@ -536,6 +537,8 @@ pub fn lazar_pool() -> Arc<agent_tui_lazar_runtime::LazarRuntimePool> {
                 // Run from the kernel's home so it resolves skills/hooks/memory/
                 // sessions exactly as its own launcher does.
                 cwd: Some(agent_tui_lazar_runtime::lazar_home()),
+                // Bash tools use the TUI's project dir (Go lazartui `--cwd`).
+                tool_cwd: std::env::current_dir().ok(),
                 default_model: agent_tui_lazar_runtime::discover_active_model(),
                 ..Default::default()
             },

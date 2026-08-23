@@ -11,7 +11,8 @@ logs. This crate only:
 
 1. Spawns `lazar` (cwd = `$LAZAR_HOME`, default `~/lazar`)
 2. Parses JSONL events on stdout
-3. Returns concatenated `text_delta` text (+ sticky `--session` id)
+3. Returns concatenated `text_delta` text (+ sticky `--session` id). Live
+   `on_event` also gets `tool_use` / `tool_result` so the pager can paint chips.
 
 It never reimplements OAuth, provider routing, or the Go `lazartui` chrome.
 

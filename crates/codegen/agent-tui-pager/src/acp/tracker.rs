@@ -340,6 +340,10 @@ pub struct AcpUpdateTracker {
     /// Tool calls in flight, keyed by ACP tool call ID string.
     /// Stores the base ToolCall for field merging with ToolCallUpdate.
     pending_tools: HashMap<String, PendingTool>,
+    /// External-runtime (Lazar) execute chips, keyed by vendor tool id.
+    external_tools: HashMap<String, EntryId>,
+    /// True if this turn painted at least one external-runtime tool chip.
+    saw_external_tool: bool,
     /// ToolCallUpdates that arrived before their ToolCall (race condition).
     /// When the ToolCall arrives, we merge and create the entry immediately
     /// as completed.
@@ -1036,6 +1040,10 @@ impl AcpUpdateTracker {
                 scrollback.finish_running(entry_id);
             }
         }
+        for (_, entry_id) in self.external_tools.drain() {
+            scrollback.finish_running(entry_id);
+        }
+        self.saw_external_tool = false;
         if let Some(pending) = self.pending_compaction.take() {
             scrollback.push_block(RenderBlock::session_event(
                 SessionEvent::CompactionCompleted {
@@ -1132,6 +1140,60 @@ impl AcpUpdateTracker {
     /// Whether an agent message is currently streaming (Lazar live tokens).
     pub fn has_open_agent_message(&self) -> bool {
         self.current_agent_msg.is_some()
+    }
+
+    /// Whether this turn already painted a vendor execute chip.
+    pub fn saw_external_tool(&self) -> bool {
+        self.saw_external_tool
+    }
+
+    /// Start a live execute chip from a Lazar `tool_use` event.
+    pub fn push_external_tool_use(
+        &mut self,
+        id: &str,
+        command: &str,
+        scrollback: &mut ScrollbackState,
+    ) {
+        self.finish_thinking(scrollback);
+        if let Some(agent_id) = self.current_agent_msg.take() {
+            scrollback.finish_running(agent_id);
+        }
+        let header = if command.trim().is_empty() {
+            id.to_string()
+        } else {
+            command.to_string()
+        };
+        let entry_id = scrollback.push_block(RenderBlock::execute(header));
+        scrollback.set_last_running(true);
+        self.external_tools.insert(id.to_string(), entry_id);
+        self.saw_external_tool = true;
+    }
+
+    /// Fill a live execute chip from a Lazar `tool_result` event.
+    pub fn push_external_tool_result(
+        &mut self,
+        id: &str,
+        content: &str,
+        scrollback: &mut ScrollbackState,
+    ) {
+        self.saw_external_tool = true;
+        if let Some(entry_id) = self.external_tools.remove(id) {
+            if !content.is_empty() {
+                scrollback.push_chunk_to_execute(entry_id, content);
+            }
+            scrollback.finish_running(entry_id);
+            return;
+        }
+        let command = if id.is_empty() || id == "tool" {
+            String::new()
+        } else {
+            id.to_string()
+        };
+        let _ = scrollback.push_block(RenderBlock::execute_with_output(
+            command,
+            content,
+            None::<String>,
+        ));
     }
 
     /// Handle an agent message chunk (streaming text).

@@ -112,6 +112,73 @@ fn external_runtime_text_deltas_stream_then_done_does_not_duplicate() {
 }
 
 #[test]
+fn external_runtime_tool_use_paints_execute_chip() {
+    let mut app = test_app_with_agent();
+    {
+        let agent = app.agents.get_mut(&AgentId(0)).unwrap();
+        agent.session.start_turn(&mut agent.scrollback);
+        agent.session.current_prompt_id = Some("live-prompt".into());
+        agent.turn_started_at = Some(std::time::Instant::now());
+    }
+
+    dispatch(
+        Action::TaskComplete(TaskResult::ExternalRuntimeToolUse {
+            agent_id: AgentId(0),
+            prompt_id: Some("live-prompt".into()),
+            id: "t1".into(),
+            name: "execute".into(),
+            command: "ls -la".into(),
+        }),
+        &mut app,
+    );
+    dispatch(
+        Action::TaskComplete(TaskResult::ExternalRuntimeToolResult {
+            agent_id: AgentId(0),
+            prompt_id: Some("live-prompt".into()),
+            id: "t1".into(),
+            content: "Cargo.toml\n".into(),
+        }),
+        &mut app,
+    );
+    dispatch(
+        Action::TaskComplete(TaskResult::ExternalRuntimeTurnDone {
+            agent_id: AgentId(0),
+            prompt_id: Some("live-prompt".into()),
+            result: Ok(String::new()),
+            runtime: crate::runtime_backend::RuntimeBackend::Lazar,
+        }),
+        &mut app,
+    );
+
+    let agent = &app.agents[&AgentId(0)];
+    let execute = (0..agent.scrollback.len()).find_map(|index| {
+        match &agent.scrollback.get(index).unwrap().block {
+            RenderBlock::ToolCall(crate::scrollback::blocks::tool::ToolCallBlock::Execute(b)) => {
+                Some((b.command.clone(), b.output.clone()))
+            }
+            _ => None,
+        }
+    });
+    assert_eq!(
+        execute,
+        Some(("ls -la".into(), Some("Cargo.toml\n".into())))
+    );
+    let messages: Vec<String> = (0..agent.scrollback.len())
+        .filter_map(|index| {
+            agent
+                .scrollback
+                .get(index)
+                .and_then(|entry| entry.block.as_agent_message())
+                .map(|message| message.text())
+        })
+        .collect();
+    assert!(
+        messages.iter().all(|m| !m.contains("empty output")),
+        "{messages:?}"
+    );
+}
+
+#[test]
 fn stale_external_runtime_text_delta_is_dropped() {
     let mut app = test_app_with_agent();
     let before = app.agents[&AgentId(0)].scrollback.len();

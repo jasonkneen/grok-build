@@ -386,7 +386,7 @@ Go TUI’s `/add-dir` access picker. Those remain kernel- or lazartui-side.
 
 | Go lazartui | Agent TUI `/runtime lazar` |
 |-------------|----------------------------|
-| Live `tool_use` / `tool_result` chrome | Text flattened (`text_delta` only) |
+| Live `tool_use` / `tool_result` chrome | Live execute chips (`tool_use` starts the chip, `tool_result` fills it) |
 | `/add-dir` → kernel `--add-dir` | Not wired (set `LAZAR_NO_SANDBOX` or kernel policy yourself) |
 | Wake poll of `workspace/.tui-alerts` | Not read |
 | Skill `/` autocomplete, Ctrl+S steer-kill | Use Agent TUI’s own slash/queue UX |

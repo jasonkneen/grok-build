@@ -92,17 +92,21 @@ fn handle_external_runtime_turn_done(
 
     let elapsed = agent.turn_elapsed();
     let streamed = agent.session.tracker.has_open_agent_message();
+    let had_tools = agent.session.tracker.saw_external_tool();
     match &result {
         Ok(text) => {
             if !streamed {
-                let body = if text.trim().is_empty() {
-                    format!("_({} returned empty output)_", runtime.display_name())
+                if text.trim().is_empty() {
+                    if !had_tools {
+                        agent.scrollback.push_block(RenderBlock::agent_message(
+                            format!("_({} returned empty output)_", runtime.display_name()),
+                        ));
+                    }
                 } else {
-                    text.clone()
-                };
-                agent
-                    .scrollback
-                    .push_block(RenderBlock::agent_message(body));
+                    agent
+                        .scrollback
+                        .push_block(RenderBlock::agent_message(text.clone()));
+                }
             }
         }
         Err(err) => {
@@ -162,6 +166,56 @@ fn handle_external_runtime_text_delta(
         .session
         .tracker
         .push_external_text_delta(&text, &mut agent.scrollback);
+    vec![]
+}
+
+fn handle_external_runtime_tool_use(
+    app: &mut AppView,
+    agent_id: AgentId,
+    prompt_id: Option<String>,
+    id: String,
+    name: String,
+    command: String,
+) -> Vec<Effect> {
+    let Some(agent) = app.agents.get_mut(&agent_id) else {
+        return vec![];
+    };
+    if let Some(ref pid) = prompt_id
+        && agent.session.current_prompt_id.as_deref() != Some(pid.as_str())
+    {
+        return vec![];
+    }
+    let header = if command.trim().is_empty() {
+        name
+    } else {
+        command
+    };
+    agent
+        .session
+        .tracker
+        .push_external_tool_use(&id, &header, &mut agent.scrollback);
+    vec![]
+}
+
+fn handle_external_runtime_tool_result(
+    app: &mut AppView,
+    agent_id: AgentId,
+    prompt_id: Option<String>,
+    id: String,
+    content: String,
+) -> Vec<Effect> {
+    let Some(agent) = app.agents.get_mut(&agent_id) else {
+        return vec![];
+    };
+    if let Some(ref pid) = prompt_id
+        && agent.session.current_prompt_id.as_deref() != Some(pid.as_str())
+    {
+        return vec![];
+    }
+    agent
+        .session
+        .tracker
+        .push_external_tool_result(&id, &content, &mut agent.scrollback);
     vec![]
 }
 
@@ -663,6 +717,19 @@ pub(super) fn dispatch_task_result(result: TaskResult, app: &mut AppView) -> Vec
             prompt_id,
             text,
         } => handle_external_runtime_text_delta(app, agent_id, prompt_id, text),
+        TaskResult::ExternalRuntimeToolUse {
+            agent_id,
+            prompt_id,
+            id,
+            name,
+            command,
+        } => handle_external_runtime_tool_use(app, agent_id, prompt_id, id, name, command),
+        TaskResult::ExternalRuntimeToolResult {
+            agent_id,
+            prompt_id,
+            id,
+            content,
+        } => handle_external_runtime_tool_result(app, agent_id, prompt_id, id, content),
         TaskResult::ExternalRuntimeTurnDone {
             agent_id,
             prompt_id,
