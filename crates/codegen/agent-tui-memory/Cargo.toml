@@ -34,10 +34,10 @@ tracing = { workspace = true }
 agent-tui-auth = { workspace = true }
 agent-tui-config-types = { workspace = true }
 agent-tui-http = { workspace = true }
-agent-tui-telemetry = { workspace = true }
 agent-tui-tools = { workspace = true }
 agent-tui-version = { workspace = true }
 agent-tui-sqlite-journal = { workspace = true }
+agent-tui-token-estimation = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 nix = { workspace = true }

@@ -33,13 +33,13 @@ use similar::ChangeTag;
 use syntect::highlighting::Style as SyntectStyle;
 use tempfile::TempDir;
 
-use agent_tui_pager::diff::{DiffHunk, DiffLine};
 use agent_tui_pager::scrollback::blocks::tool::{
     DiffRenderConfig, EDIT_HL_MAX_BYTES, EDIT_HL_MAX_LINES, compute_file_scoped_styles,
     render_diff_hunks_highlighted, render_diff_hunks_with_styles,
 };
 use agent_tui_pager::syntax::{Syntect, get_syntect};
 use agent_tui_pager::theme::Theme;
+use agent_tui_pager_diff::{DiffHunk, DiffLine};
 
 const SAMPLE_SIZE: usize = 20;
 const SAMPLE_SIZE_HEAVY: usize = 10;

@@ -1,6 +1,6 @@
 [package]
 name = "agent-tui-pager"
-version = "1.0.1"
+version = "1.0.8"
 edition.workspace = true
 license = "Apache-2.0"
 authors = ["xAI"]
@@ -21,6 +21,9 @@ agent-tui-prompt-queue = { workspace = true }
 
 # Presentation-primitives layer (extracted)
 agent-tui-pager-render = { path = "../agent-tui-pager-render" }
+
+# Diff hunk construction (extracted)
+agent-tui-pager-diff = { path = "../agent-tui-pager-diff" }
 
 # Rendering
 ratatui = { workspace = true, features = ["crossterm", "unstable-widget-ref"] }
@@ -95,6 +98,8 @@ agent-tui-update = { path = "../agent-tui-update" }
 agent-client-protocol = { workspace = true }
 agent-tui-acp-lib = { workspace = true }
 agent-tui-file-utils = { path = "../agent-tui-file-utils" }
+# Crash-recovery registry of open TUI sessions.
+agent-tui-active-sessions = { workspace = true }
 agent-tui-config = { workspace = true }
 # Voice dictation. `audio` (mic capture) is enabled on every target. On
 # macOS/Windows it links cpal; on Linux it compiles a subprocess-recorder
@@ -102,7 +107,13 @@ agent-tui-config = { workspace = true }
 # (cpal is target-gated to non-Linux inside agent-tui-voice).
 agent-tui-voice = { path = "../agent-tui-voice", default-features = false, features = ["audio"] }
 agent-tui-shell = { workspace = true }
+# The status-line contract: the config the user writes and the payload the
+# agent sends. A leaf crate rather than the agent's, so the client reads it
+# from upstream of the crate that fills it in.
+agent-tui-status-line = { workspace = true }
 agent-tui-workspace = { workspace = true }
+# Foreign coding-agent session discovery.
+agent-tui-foreign-sessions = { workspace = true }
 agent-tui-token-estimation = { workspace = true }
 agent-tui-telemetry = { workspace = true }
 agent-tui-fast-worktree = { path = "../agent-tui-fast-worktree", features = ["metadata"] }
@@ -166,6 +177,8 @@ core-foundation = { workspace = true }
 windows-sys = { version = "0.59", features = ["Win32_System_Console"] }
 
 [dev-dependencies]
+# The fixture that builds a `[ui.status_line]` section field by field.
+agent-tui-status-line = { workspace = true, features = ["test-support"] }
 agent-tui-pager-render = { path = "../agent-tui-pager-render", features = ["test-support"] }
 agent-tui-shell = { workspace = true, features = ["test-support"] }
 pretty_assertions = { workspace = true }
@@ -178,16 +191,8 @@ agent-tui-pager-pty-harness = { path = "../agent-tui-pager-pty-harness" }
 # In-process leader-cluster harness (mock inference server; no cycle:
 # agent-tui-test-support depends on neither the pager nor the shell).
 agent-tui-test-support = { workspace = true, features = [] }
-# Ring CryptoProvider install for the in-process leader-cluster tests. Explicit
-# spec mirroring the shell's, NOT `workspace = true`: the workspace pin enables
-# aws-lc-rs, under which `rustls::crypto::ring` does not exist. Dev-only — the
-# production lib deliberately dropped rustls (moved to agent-tui-bin).
-rustls = { version = "0.23", default-features = false, features = [
-    "ring",
-    "logging",
-    "std",
-    "tls12",
-] }
+# Provider install for the in-process leader-cluster tests.
+agent-tui-extra-ca = { workspace = true }
 
 [[bench]]
 name = "render"

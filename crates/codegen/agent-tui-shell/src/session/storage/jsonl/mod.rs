@@ -676,8 +676,8 @@ impl JsonlStorageAdapter {
             .take(MAX_RESTORED_WORKFLOW_RUNS.saturating_add(1))
             .collect();
         let entries_truncated = entries.len() > MAX_RESTORED_WORKFLOW_RUNS;
-        entries.truncate(MAX_RESTORED_WORKFLOW_RUNS);
         entries.sort_by_key(|entry| entry.file_name());
+        entries.truncate(MAX_RESTORED_WORKFLOW_RUNS);
         if entries_truncated {
             tracing::warn!(
                 path = %workflows_dir.display(),
@@ -756,10 +756,46 @@ impl JsonlStorageAdapter {
                     continue;
                 }
             };
+            let effort_path = run_dir.join("effort");
+            let effort = match read_bounded_nofollow(
+                &effort_path,
+                crate::session::workflow::store::MAX_WORKFLOW_EFFORT_BYTES,
+            ) {
+                Ok(bytes) => {
+                    match String::from_utf8(bytes)
+                        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+                        .and_then(|effort| {
+                            let parsed = effort
+                                .parse::<agent_tui_sampling_types::ReasoningEffort>()
+                                .map_err(|error| {
+                                    io::Error::new(io::ErrorKind::InvalidData, error)
+                                })?;
+                            if effort != parsed.as_str() {
+                                return Err(io::Error::new(
+                                    io::ErrorKind::InvalidData,
+                                    "workflow effort is not canonical",
+                                ));
+                            }
+                            Ok(parsed)
+                        }) {
+                        Ok(effort) => Some(effort),
+                        Err(error) => {
+                            tracing::warn!(path = %effort_path.display(), %error, "skipping workflow with invalid immutable effort");
+                            continue;
+                        }
+                    }
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+                Err(error) => {
+                    tracing::warn!(path = %effort_path.display(), %error, "skipping workflow with invalid immutable effort");
+                    continue;
+                }
+            };
             restored.push(crate::session::workflow::store::RestoredWorkflowRun {
                 manifest,
                 script,
                 args,
+                effort,
             });
         }
         Ok(restored)
@@ -976,7 +1012,7 @@ async fn next_compaction_segment_index(compaction_dir: &std::path::Path) -> u64 
         if let Some(n) = entry
             .file_name()
             .to_str()
-            .and_then(agent_tui_chat_state::compaction_transcript::parse_segment_index)
+            .and_then(agent_tui_compaction_transcript::parse_segment_index)
         {
             next = next.max(n + 1);
         }
@@ -1025,11 +1061,35 @@ impl StorageAdapter for JsonlStorageAdapter {
         )
         .await
     }
+    async fn regenerate_generated_title(
+        &self,
+        info: &Info,
+        session_title: String,
+    ) -> io::Result<bool> {
+        self.apply_summary_patch_reporting(
+            info,
+            super::summary_write::SummaryPatch {
+                generated_title_regenerate: Some(session_title),
+                ..Default::default()
+            },
+        )
+        .await
+    }
     async fn reset_title_to_auto(&self, info: &Info) -> io::Result<bool> {
         self.apply_summary_patch_reporting(
             info,
             super::summary_write::SummaryPatch {
                 reset_title_to_auto: true,
+                ..Default::default()
+            },
+        )
+        .await
+    }
+    async fn set_last_recap(&self, info: &Info, recap: Option<String>) -> io::Result<()> {
+        self.apply_summary_patch(
+            info,
+            super::summary_write::SummaryPatch {
+                last_recap: Some(recap),
                 ..Default::default()
             },
         )
@@ -1452,6 +1512,17 @@ impl StorageAdapter for JsonlStorageAdapter {
         .await
         .map_err(io::Error::other)?
     }
+    async fn backup_chat_history_before_strip(&self, info: &Info) -> io::Result<()> {
+        let path = self.chat_file(info);
+        let backup = path.with_extension("jsonl.pre-strip");
+        if !tokio::fs::try_exists(&path).await? || tokio::fs::try_exists(&backup).await? {
+            return Ok(());
+        }
+        let staging = path.with_extension("jsonl.pre-strip.tmp");
+        tokio::fs::copy(&path, &staging).await?;
+        tokio::fs::rename(&staging, &backup).await?;
+        Ok(())
+    }
     async fn replace_chat_history(
         &self,
         info: &Info,
@@ -1598,7 +1669,7 @@ impl StorageAdapter for JsonlStorageAdapter {
         segment: &crate::extensions::notification::CompactionSegmentFile,
     ) -> io::Result<()> {
         use tokio::io::AsyncWriteExt;
-        use agent_tui_chat_state::compaction_transcript::{
+        use agent_tui_compaction_transcript::{
             COMPACTION_DIR, INDEX_FILE, INDEX_HEADER, extract_keywords, render_index_row,
             render_segment_md, segment_filename,
         };

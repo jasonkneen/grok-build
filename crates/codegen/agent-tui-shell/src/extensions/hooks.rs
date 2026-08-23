@@ -30,6 +30,7 @@ pub(crate) fn hook_spec_to_info(spec: &agent_tui_hooks::config::HookSpec) -> Hoo
         HookEventName::SessionEnd => HookEvent::SessionEnd,
         HookEventName::Stop => HookEvent::Stop,
         HookEventName::StopFailure => HookEvent::StopFailure,
+        HookEventName::StopCancelled => HookEvent::StopCancelled,
         // Tool events
         HookEventName::PreToolUse => HookEvent::PreToolUse,
         HookEventName::PostToolUse => HookEvent::PostToolUse,

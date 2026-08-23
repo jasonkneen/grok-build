@@ -3,6 +3,7 @@
 //! Lifecycle state and command scheduling live in the shared
 //! `xai-grok-tools` coordinator actor. This module keeps shell-specific
 //! child-session construction, ACP presentation, persistence, and trace work.
+//! The parent-side lifecycle and presentation entry points live in `spawn.rs`.
 //!
 //! ## Design
 //!
@@ -10,12 +11,13 @@
 //! - Pending/active/completed, waiters, deadlines, and cancellation are actor-owned.
 //! - Child sessions share the parent's hunk tracker, filesystem, terminal, and env
 //!   so that edits, bash commands, and file reads go through the same backends.
+#![deny(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
 use crate::agent::config::{resolve_credentials, sampling_config_for_model};
+use crate::agent::models::resolve_catalog_key;
 use crate::extensions::notification::{SessionNotification, SessionUpdate};
 use crate::session::{
     self, SessionCommand, SessionHandle, SessionThread,
-    commands::{PromptCompletionKind, PromptTurnResult as SubagentPromptTurnResult},
-    fs_watch::FsWatchCapabilities,
+    commands::PromptTurnResult as SubagentPromptTurnResult, fs_watch::FsWatchCapabilities,
     info::Info as SessionInfo,
 };
 use crate::terminal::AsyncTerminalRunner;
@@ -32,18 +34,22 @@ use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 use xai_acp_lib::AcpAgentGatewaySender as GatewaySender;
-use xai_file_utils::events::types::CancellationCategory;
 use xai_grok_agent::config::{McpInheritance, ModelOverride, PermissionMode};
 use xai_grok_sampling_types::conversation::ConversationItem;
+use xai_grok_session_events::types::CancellationCategory;
 use xai_grok_subagent_resolution::ResumeSourceData;
 use xai_grok_tools::implementations::grok_build::monitor::types::MonitorEventBuffer;
-use xai_grok_tools::implementations::grok_build::task::coordinator::{
-    ChildCompletion, ChildControl, ChildRunOutput, LocalBoxFuture, StartedChild, SubagentProgress,
-};
 use xai_grok_tools::implementations::grok_build::task::types::*;
 use xai_grok_tools::types::tool::ToolKind;
 use xai_grok_workspace::file_system::AsyncFileSystem;
 use xai_hunk_tracker::HunkTrackerHandle;
+mod attempt_runner;
+mod spawn;
+pub(crate) use spawn::{
+    ChildControl, ChildRunOutput, LocalBoxFuture, StartedChild, SubagentProgress,
+    emit_subagent_notification, spawn_subagent_coordinator, worker_runtime,
+};
+mod attempt_store;
 mod handle_request;
 pub(crate) use handle_request::run_shell_child;
 /// How the child session's initial context was bootstrapped.
@@ -131,6 +137,7 @@ pub(crate) struct SubagentSpawnContext {
     pub parent_depth: u32,
     pub subagents_max_depth: u32,
     pub workflow_max_concurrent_agents: usize,
+    pub media_gen_batch_limits: xai_grok_tools::media_gen_limits::MediaGenBatchLimits,
     /// Inference idle timeout (secs), resolved from the parent's model config at spawn-context creation time.
     pub inference_idle_timeout_secs: u64,
     /// Tier inputs for resolving `auto_compact_threshold_percent` at
@@ -185,18 +192,18 @@ pub(crate) struct SubagentSpawnContext {
     pub video_gen_config: xai_grok_tools::implementations::grok_build::video_gen::VideoGenConfig,
     /// Resolved config for the deploy service.
     pub app_builder_deployer_config:
-        xai_grok_tools::implementations::grok_build::deploy_app::AppBuilderDeployerConfig,
+        xai_grok_tools::implementations::grok_build::app_builder::AppBuilderDeployerConfig,
     /// Whether the write_file tool is enabled.
     pub write_file_enabled: bool,
     /// Whether goal mode (`/goal`) is enabled.
     pub goal_enabled: bool,
     pub background_workflows_enabled: bool,
-    /// Whether the `ask_user_question` tool is exposed to this subagent,
-    /// inherited from the parent session (see `build_subagent_spawn_context`).
+    /// Child policy for exposing `ask_user_question`. Always false; the
+    /// parent session's setting must not cross the subagent boundary.
     pub ask_user_question_enabled: bool,
     /// Whether the parent session is non-interactive (headless `-p` / SDK),
-    /// copied onto the child's `StartupHints` so its ask_user_question also
-    /// returns no-operator text instead of pretending a user declined.
+    /// copied onto the child's `StartupHints` so its prompt omits interactive
+    /// guidance.
     pub parent_non_interactive: bool,
     /// Parent session command channel. Carries lifecycle notifications the
     /// parent persists (`SubagentSpawned` / `SubagentFinished`) and — when
@@ -322,6 +329,13 @@ pub(crate) struct SubagentSpawnContext {
     /// doesn't derail the parent mid-`/goal`; surfaces 2/3 still drain it.
     pub goal_loop_active: Arc<std::sync::atomic::AtomicBool>,
 }
+const _: () = {
+    const fn assert_send<T: Send>() {}
+    assert_send::<SubagentSpawnContext>()
+};
+pub(crate) fn strip_ask_user_question_tool(tools: &mut Vec<xai_grok_sampling_types::ToolSpec>) {
+    tools.retain(|tool| tool.name != "ask_user_question");
+}
 impl SubagentSpawnContext {
     /// Would installing a live bearer resolver strip this subagent's only
     /// credential? A wired resolver is the sampler's sole auth source, so
@@ -358,6 +372,21 @@ impl SubagentSpawnContext {
             self.auto_compact_threshold_tiers.remote_global,
         )
     }
+    /// Resolve the 429 wait-attempt budget against the subagent's own model id.
+    pub(crate) fn resolve_subagent_rate_limit_max_attempts(&self, subagent_model_id: &str) -> u32 {
+        let per_model =
+            crate::agent::config::find_model_by_id(&self.available_models, subagent_model_id)
+                .and_then(|e| e.info.subagent_rate_limit_max_attempts);
+        let remote = self
+            .remote_settings
+            .as_ref()
+            .and_then(|s| s.subagent_rate_limit_max_attempts);
+        crate::agent::mvp_agent::resolve_subagent_rate_limit_max_attempts(
+            per_model,
+            remote,
+            crate::agent::mvp_agent::subagent_rate_limit_max_attempts_env(),
+        )
+    }
     /// Bind a spawned subagent by the parent session's `--tools`/
     /// `--disallowed-tools`/`--permission-mode` restrictions.
     fn apply_session_cli_overrides(&self, def: &mut xai_grok_agent::config::AgentDefinition) {
@@ -365,22 +394,19 @@ impl SubagentSpawnContext {
             cfg.cli_agent_overrides.apply_to_subagent_definition(def);
         }
     }
-    /// Subagent verbatim-input flag, mirroring `Config::resolve_compaction_verbatim_input` (env > config > remote settings > default `true`).
+    /// Not `Config::feature`: the parent's tiers resolve against the
+    /// subagent's own remote settings snapshot.
+    fn resolve_feature(&self, feature: crate::agent::config::Feature) -> bool {
+        use crate::agent::config::FeatureSources;
+        let mut sources = self.agent_config.as_ref().map_or_else(
+            || FeatureSources::from_process_env(feature),
+            |parent| parent.feature_sources(feature),
+        );
+        sources.remote = feature.remote_value(self.remote_settings.as_ref());
+        feature.resolve(sources).value
+    }
     pub(crate) fn resolve_compaction_verbatim_input(&self) -> bool {
-        crate::agent::config::BoolFlag::env("GROK_COMPACTION_VERBATIM_INPUT")
-            .config(
-                self.agent_config
-                    .as_ref()
-                    .and_then(|c| c.features.compaction_verbatim_input),
-            )
-            .feature_flag(
-                self.remote_settings
-                    .as_ref()
-                    .and_then(|r| r.compaction_verbatim_input),
-            )
-            .default(true)
-            .resolve()
-            .value
+        self.resolve_feature(crate::agent::config::Feature::CompactionVerbatimInput)
     }
     pub(crate) fn resolve_compaction_tool_choice(
         &self,
@@ -396,45 +422,10 @@ impl SubagentSpawnContext {
                 .and_then(|r| r.compaction_tool_choice.as_deref()),
         )
     }
-    /// Whether a completed subagent's worktree is snapshotted into a durable ref
-    /// and its directory deleted. Resolution mirrors the other subagent gates
-    /// (env > config > remote settings > default). Default `false` so it ships dark;
-    /// `managed_config.toml` `[features] subagent_worktree_snapshot` is the
-    /// per-deployment rollout lever.
+    /// Whether a completed subagent's working copy is saved into the repo as a
+    /// git ref and its directory deleted.
     pub(crate) fn resolve_subagent_worktree_snapshot_enabled(&self) -> bool {
-        crate::agent::config::BoolFlag::env("GROK_SUBAGENT_WORKTREE_SNAPSHOT")
-            .config(
-                self.agent_config
-                    .as_ref()
-                    .and_then(|c| c.features.subagent_worktree_snapshot),
-            )
-            .feature_flag(
-                self.remote_settings
-                    .as_ref()
-                    .and_then(|r| r.subagent_worktree_snapshot_enabled),
-            )
-            .default(false)
-            .resolve()
-            .value
-    }
-    /// Per-tool params for the child's spawn. The ask_user_question timeout is
-    /// session-level config, so it is resolved from the same tiers as the
-    /// parent (requirements/env/user/managed from disk; remote from the
-    /// parent's snapshot) and follows the session into subagents. Bash stays
-    /// on tool defaults, as before that knob existed.
-    pub(crate) fn resolve_tool_params_json(
-        &self,
-    ) -> crate::session::agent_rebuild::ResolvedToolParamsJson {
-        let params = crate::util::config::resolve_ask_user_question_params_from_disk(
-            self.remote_settings.as_ref(),
-        );
-        crate::session::agent_rebuild::ResolvedToolParamsJson {
-            bash: None,
-            ask_user_question: match serde_json::to_value(params) {
-                Ok(serde_json::Value::Object(map)) => Some(map),
-                _ => None,
-            },
-        }
+        self.resolve_feature(crate::agent::config::Feature::SubagentWorktreeSnapshot)
     }
 }
 /// Shell runtime handle retained while a child is active.
@@ -466,6 +457,7 @@ impl ChildControl for ShellChildRuntime {
                 .send(SessionCommand::Cancel(crate::session::CancelOptions {
                     cancel_subagents: true,
                     kill_background_tasks: true,
+                    trigger: Some(crate::session::CancelTrigger::Shutdown),
                     ..Default::default()
                 }));
         let _ = self.child_handle.cmd_tx.send(SessionCommand::Shutdown(
@@ -522,62 +514,6 @@ impl SubagentPresentation {
     }
     pub(crate) fn turn_active_flag(&self) -> Arc<std::sync::atomic::AtomicBool> {
         Arc::clone(&self.is_turn_active)
-    }
-}
-pub(crate) fn present_child_completion(
-    completion: ChildCompletion<ShellCompletionData>,
-    gateway: &GatewaySender,
-) {
-    let ChildCompletion {
-        request,
-        result,
-        completion_data,
-        disposition,
-    } = completion;
-    let parent_channel_open = completion_data
-        .parent_cmd_tx
-        .as_ref()
-        .is_some_and(|tx| !tx.is_closed());
-    let will_wake = should_auto_wake_subagent(
-        disposition.backgrounded,
-        result.cancelled,
-        completion_data.auto_wake_enabled,
-        disposition.waiter_delivered,
-        disposition.explicitly_killed,
-        completion_data
-            .goal_loop_active
-            .load(std::sync::atomic::Ordering::Relaxed),
-        parent_channel_open,
-    ) && disposition.should_surface;
-    if completion_data.spawned_notification_emitted || request.run_in_background {
-        emit_subagent_notification(
-            gateway,
-            &request.parent_session_id,
-            SessionUpdate::SubagentFinished {
-                subagent_id: request.id.clone(),
-                child_session_id: result.child_session_id.clone(),
-                status: result.status().to_owned(),
-                error: result.error.clone(),
-                tool_calls: result.tool_calls,
-                turns: result.turns,
-                duration_ms: result.duration_ms,
-                tokens_used: completion_data.telemetry_tokens,
-                output: result.success.then(|| result.output.to_string()),
-                will_wake,
-            },
-            completion_data.parent_cmd_tx.as_ref(),
-        );
-    }
-    if will_wake {
-        inject_subagent_completed_prompt(
-            &request.id,
-            &result,
-            &request,
-            &completion_data.task_completion_reservations,
-            completion_data.parent_cmd_tx.as_ref(),
-            &completion_data.task_output_tool_name,
-            &completion_data.synthetic_trace_tx,
-        );
     }
 }
 /// Resolve the sampling config and model ID for a subagent.
@@ -758,6 +694,12 @@ fn inherited_bearer_resolver(
         .byok;
     session_bearer_resolver(ctx, byok, base_url)
 }
+fn parent_catalog_model_id(ctx: &SubagentSpawnContext, routing_model: &str) -> acp::ModelId {
+    let models = ctx.models_manager.models();
+    resolve_catalog_key(&models, &ctx.model_id)
+        .or_else(|| resolve_catalog_key(&models, &acp::ModelId::new(routing_model)))
+        .unwrap_or_else(|| ctx.model_id.clone())
+}
 /// Read the parent session's actual current sampling config.
 ///
 /// Prefers the live state from `ChatStateHandle` (authoritative). Falls back
@@ -781,6 +723,15 @@ async fn read_parent_sampling_config(
                 .unwrap_or_default();
             let inherited_base_url = cfg.base_url.clone();
             let strip_guard = ctx.would_strip_fallback_key(creds.api_key.as_deref());
+            let catalog_model_id = parent_catalog_model_id(ctx, &cfg.model);
+            let supports_backend_search = ctx
+                .models_manager
+                .model_supports_backend_search(catalog_model_id.0.as_ref());
+            let extra_response_includes = crate::agent::config::response_include_extensions(
+                supports_backend_search,
+                &cfg.api_backend,
+                &cfg.base_url,
+            );
             let inherited = xai_grok_sampler::SamplerConfig {
                 api_key: creds.api_key,
                 base_url: cfg.base_url,
@@ -791,6 +742,7 @@ async fn read_parent_sampling_config(
                 api_backend: cfg.api_backend,
                 auth_scheme,
                 extra_headers,
+                extra_response_includes,
                 query_params: cfg.query_params.clone(),
                 env_http_headers: cfg.env_http_headers.clone(),
                 context_window: cfg.context_window.get(),
@@ -810,15 +762,13 @@ async fn read_parent_sampling_config(
                 } else {
                     inherited_bearer_resolver(ctx, &cfg.model, &inherited_base_url)
                 },
-                supports_backend_search: ctx
-                    .models_manager
-                    .model_supports_backend_search(ctx.model_id.0.as_ref()),
+                supports_backend_search,
                 compactions_remaining: ctx
                     .models_manager
-                    .model_compactions_remaining(ctx.model_id.0.as_ref()),
+                    .model_compactions_remaining(catalog_model_id.0.as_ref()),
                 compaction_at_tokens: ctx
                     .models_manager
-                    .model_compaction_at_tokens(ctx.model_id.0.as_ref()),
+                    .model_compaction_at_tokens(catalog_model_id.0.as_ref()),
                 doom_loop_recovery: ctx.sampling_config.doom_loop_recovery,
                 header_injector: ctx.sampling_config.header_injector.clone(),
             };
@@ -860,15 +810,21 @@ async fn read_parent_sampling_config(
     } else {
         inherited_bearer_resolver(ctx, &fallback.model, &fallback.base_url)
     };
+    let catalog_model_id = parent_catalog_model_id(ctx, &fallback.model);
     fallback.supports_backend_search = ctx
         .models_manager
-        .model_supports_backend_search(ctx.model_id.0.as_ref());
+        .model_supports_backend_search(catalog_model_id.0.as_ref());
+    fallback.extra_response_includes = crate::agent::config::response_include_extensions(
+        fallback.supports_backend_search,
+        &fallback.api_backend,
+        &fallback.base_url,
+    );
     fallback.compactions_remaining = ctx
         .models_manager
-        .model_compactions_remaining(ctx.model_id.0.as_ref());
+        .model_compactions_remaining(catalog_model_id.0.as_ref());
     fallback.compaction_at_tokens = ctx
         .models_manager
-        .model_compaction_at_tokens(ctx.model_id.0.as_ref());
+        .model_compaction_at_tokens(catalog_model_id.0.as_ref());
     (fallback, ctx.model_id.clone())
 }
 /// `AuthType` for a subagent: BYOK ⇒ `ApiKey` (don't overwrite the BYOK
@@ -1808,17 +1764,16 @@ async fn await_subagent_turn_or_cancellation(
         turn_result = prompt_rx => SubagentWaitOutcome::TurnResult(Box::new(turn_result)),
     }
 }
-/// Fallback for cancelled/errored paths where TurnDeltaSnapshot is unavailable.
 async fn signals_snapshot_counts(child_handle: &SessionHandle) -> (u32, u32) {
     child_handle
         .signals_handle
         .snapshot()
         .await
-        .map(|s| (s.tool_call_count, s.turn_count))
+        .map(|snapshot| (snapshot.tool_call_count, snapshot.turn_count))
         .unwrap_or((0, 0))
 }
 fn cancellation_error_message(
-    category: Option<xai_file_utils::events::types::CancellationCategory>,
+    category: Option<xai_grok_session_events::types::CancellationCategory>,
     context: Option<&crate::session::commands::CancellationContext>,
 ) -> String {
     let detail = context.and_then(|ctx| {
@@ -1852,119 +1807,6 @@ fn cancellation_error_message(
             "Subagent turn was cancelled: aborted mid-turn".to_string()
         }
         _ => "Subagent turn was cancelled".to_string(),
-    }
-}
-/// Whether a completed subagent should trigger an auto-wake synthetic prompt.
-///
-/// Returns `true` only for background subagents with auto-wake enabled whose
-/// result has not already been consumed (via block-wait or explicit kill).
-/// Also suppressed while the parent's goal loop is active (mirrors the bash
-/// gate in `notification_bridge`); skipping the inject also skips the
-/// the completion reservation, leaving surfaces 2/3 free to drain it.
-/// `parent_channel_open` folds `inject_subagent_completed_prompt`'s own
-/// no-channel bail into the decision, so the `will_wake` stamped on the
-/// completion notification can never promise a wake the inject won't do.
-///
-/// `cancelled` results never wake: a child dies cancelled because the user
-/// (or parent teardown) killed it — most acutely the Ctrl+C race where the
-/// shared coordinator's caller-gone reap (`background_if_caller_gone`)
-/// detaches a foreground child to background moments before the in-flight
-/// `SubagentEvent::Cancel` lands its token, which would otherwise wake the
-/// model right after the user stopped everything. The completion is still
-/// recorded, so reminder/drain surfaces can report it later.
-fn should_auto_wake_subagent(
-    run_in_background: bool,
-    cancelled: bool,
-    auto_wake_enabled: bool,
-    block_waited: bool,
-    explicitly_killed: bool,
-    goal_loop_active: bool,
-    parent_channel_open: bool,
-) -> bool {
-    run_in_background
-        && !cancelled
-        && auto_wake_enabled
-        && !block_waited
-        && !explicitly_killed
-        && !goal_loop_active
-        && parent_channel_open
-}
-/// Inject a synthetic prompt into the parent session for a completed background
-/// subagent, enabling auto-wake when the agent is idle.
-///
-/// Only called for background subagents when auto-wake is enabled
-/// and the result has not been consumed (via block-wait or explicit kill).
-fn inject_subagent_completed_prompt(
-    subagent_id: &str,
-    result: &SubagentResult,
-    request: &SubagentRequest,
-    task_completion_reservations: &Option<
-        xai_grok_tools::reminders::task_completion::TaskCompletionReservations,
-    >,
-    parent_cmd_tx: Option<&mpsc::UnboundedSender<SessionCommand>>,
-    task_output_tool_name: &str,
-    synthetic_trace_tx: &Option<
-        mpsc::UnboundedSender<crate::upload::turn::SyntheticTurnTraceRequest>,
-    >,
-) {
-    let Some(cmd_tx) = parent_cmd_tx else {
-        return;
-    };
-    if let Some(reservations) = task_completion_reservations {
-        reservations.reserve(subagent_id.to_string());
-    }
-    let summary =
-        xai_grok_tools::implementations::grok_build::task::completion_summary(request, result);
-    let message = xai_grok_tools::reminders::task_completion::format_subagent_completion(
-        &summary,
-        Some(task_output_tool_name),
-    );
-    let wrapped = xai_grok_tools::reminders::wrap_reminder(&message);
-    let prompt_id = format!("subagent-completed-{subagent_id}");
-    let before_rx = if synthetic_trace_tx.is_some() {
-        let (before_tx, before_rx) = tokio::sync::oneshot::channel();
-        let _ = cmd_tx.send(SessionCommand::CopyFile {
-            respond_to: before_tx,
-        });
-        Some(before_rx)
-    } else {
-        None
-    };
-    let (respond_to, completion_rx) = tokio::sync::oneshot::channel();
-    let prompt_blocks = vec![acp::ContentBlock::Text(acp::TextContent::new(wrapped))];
-    if cmd_tx
-        .send(SessionCommand::Prompt {
-            prompt_id: prompt_id.clone(),
-            prompt_blocks,
-            prompt_mode: crate::session::plan_mode::PromptMode::Agent,
-            artifact_upload_ctx: None,
-            client_identifier: None,
-            screen_mode: None,
-            verbatim: true,
-            traceparent: None,
-            json_schema: None,
-            send_now: false,
-            admission: None,
-            tool_overrides_update: None,
-            respond_to,
-            persist_ack: None,
-            parsed_prompt_tx: None,
-        })
-        .is_err()
-    {
-        if let Some(reservations) = task_completion_reservations {
-            reservations.release(subagent_id);
-        }
-        return;
-    }
-    if let Some(trace_tx) = synthetic_trace_tx {
-        let _ = trace_tx.send(crate::upload::turn::SyntheticTurnTraceRequest {
-            session_id: acp::SessionId::new(request.parent_session_id.clone()),
-            prompt_id,
-            completion_rx,
-            before_session_copy_rx: before_rx
-                .expect("before_rx set when synthetic_trace_tx is Some"),
-        });
     }
 }
 fn telemetry_owner_kind(
@@ -2029,6 +1871,7 @@ fn fail_subagent(
     result
 }
 /// Tear down a child whose pending-to-active promotion lost to cancellation.
+#[allow(clippy::too_many_arguments)]
 async fn cancel_pending_shell_child(
     child_cmd_tx: &mpsc::UnboundedSender<SessionCommand>,
     subagent_id: &str,
@@ -2064,33 +1907,6 @@ async fn cancel_pending_shell_child(
     };
     persist_subagent_completion(subagent_meta_dir, &result, gcs_ctx);
     result
-}
-fn emit_subagent_notification(
-    gateway: &GatewaySender,
-    parent_session_id: &str,
-    update: SessionUpdate,
-    parent_cmd_tx: Option<&mpsc::UnboundedSender<SessionCommand>>,
-) {
-    let mut meta = None;
-    crate::util::event_id::ensure_event_id_meta(parent_session_id, &mut meta);
-    let notification = SessionNotification {
-        session_id: acp::SessionId::new(parent_session_id),
-        update,
-        meta: meta.map(serde_json::Value::Object),
-    };
-    if let Some(cmd_tx) = parent_cmd_tx {
-        let _ = cmd_tx.send(SessionCommand::XaiSessionNotification {
-            notification: notification.clone(),
-        });
-    }
-    let params = serde_json::to_value(&notification)
-        .and_then(|v| serde_json::value::to_raw_value(&v))
-        .ok();
-    if let Some(params) = params {
-        let ext_notification =
-            acp::ExtNotification::new("x.ai/session_notification", params.into());
-        gateway.forward_fire_and_forget(ext_notification);
-    }
 }
 /// Progress notification emission interval.
 const PROGRESS_PUBLISH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
@@ -2143,6 +1959,7 @@ fn goal_tick_cmd_tx(
 /// Notifications are **not** persisted to JSONL — they are transient UI
 /// hints, not authoritative lifecycle events. The TUI can resync via
 /// `x.ai/subagent/list_running` on reconnect.
+#[allow(clippy::too_many_arguments)]
 fn spawn_progress_publisher(
     signals_handle: crate::session::signals::SessionSignalsHandle,
     gateway: GatewaySender,
@@ -2152,8 +1969,8 @@ fn spawn_progress_publisher(
     started_at: std::time::Instant,
     cancel_token: tokio_util::sync::CancellationToken,
     parent_cmd_tx: Option<mpsc::UnboundedSender<SessionCommand>>,
-) {
-    tokio::task::spawn_local(async move {
+) -> tokio_util::task::AbortOnDropHandle<()> {
+    tokio_util::task::AbortOnDropHandle::new(tokio::spawn(async move {
         let mut interval = tokio::time::interval(PROGRESS_PUBLISH_INTERVAL);
         interval.tick().await;
         let mut last_signature: ProgressSignature = (0, 0, 0, 0, 0);
@@ -2212,7 +2029,7 @@ fn spawn_progress_publisher(
                 gateway.forward_fire_and_forget(ext_notification);
             }
         }
-    });
+    }))
 }
 #[cfg(test)]
 mod progress_publisher_tests {
@@ -2356,6 +2173,7 @@ impl SubagentSessionMetadata {
     /// Current schema version.
     pub(crate) const SCHEMA_VERSION: u32 = 1;
     /// Build from a `SubagentMeta` + additional runtime context.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn from_meta(
         meta: &SubagentMeta,
         model_id: Option<&str>,
@@ -2550,18 +2368,20 @@ fn persist_subagent_completion(dir: &Path, result: &SubagentResult, gcs_ctx: &Gc
         }
     }
 }
-const ORPHAN_RECONCILE_REASON: &str = "interrupted by process restart";
+pub(crate) const ORPHAN_RECONCILE_REASON: &str = "interrupted by process restart";
+pub(crate) const LIVE_ORPHAN_RECONCILE_REASON: &str = "orphaned while parent session stayed live";
 /// `SubagentFinished` for a force-terminated orphan; interrupt counts are zeroed.
 fn cancelled_orphan_finish(
     subagent_id: String,
     child_session_id: String,
     duration_ms: u64,
+    reason: &str,
 ) -> SessionUpdate {
     SessionUpdate::SubagentFinished {
         subagent_id,
         child_session_id,
         status: "cancelled".to_string(),
-        error: Some(ORPHAN_RECONCILE_REASON.to_string()),
+        error: Some(reason.to_owned()),
         tool_calls: 0,
         turns: 0,
         duration_ms,
@@ -2577,7 +2397,11 @@ fn finalize_orphaned_subagent(
     mut meta: SubagentMeta,
     gateway: &GatewaySender,
     parent_cmd_tx: Option<&mpsc::UnboundedSender<SessionCommand>>,
+    reason: &str,
 ) -> bool {
+    if !is_on_disk_meta_running(subagent_meta_dir) {
+        return false;
+    }
     let completed_at = chrono::Utc::now();
     let duration_ms = (completed_at - meta.started_at).num_milliseconds().max(0) as u64;
     meta.status = "cancelled".to_string();
@@ -2585,17 +2409,52 @@ fn finalize_orphaned_subagent(
     meta.duration_ms = Some(duration_ms);
     meta.tool_calls = Some(0);
     meta.turns = Some(0);
-    meta.error = Some(ORPHAN_RECONCILE_REASON.to_string());
+    meta.error = Some(reason.to_owned());
     if !write_subagent_meta(subagent_meta_dir, &meta) {
         return false;
     }
     emit_subagent_notification(
         gateway,
         &meta.parent_session_id,
-        cancelled_orphan_finish(meta.subagent_id, meta.child_session_id, duration_ms),
+        cancelled_orphan_finish(meta.subagent_id, meta.child_session_id, duration_ms, reason),
         parent_cmd_tx,
     );
     true
+}
+/// Persist a coordinator-held terminal outcome over a stale `running` meta.
+/// Same write-then-emit durability as [`finalize_orphaned_subagent`].
+fn persist_running_meta_as_finish(
+    subagent_meta_dir: &Path,
+    mut meta: SubagentMeta,
+    finish: &SessionUpdate,
+) -> bool {
+    let SessionUpdate::SubagentFinished {
+        status,
+        error,
+        tool_calls,
+        turns,
+        duration_ms,
+        ..
+    } = finish
+    else {
+        return false;
+    };
+    if !is_on_disk_meta_running(subagent_meta_dir) {
+        return false;
+    }
+    meta.status = status.clone();
+    meta.completed_at = Some(chrono::Utc::now());
+    meta.duration_ms = Some(*duration_ms);
+    meta.tool_calls = Some(*tool_calls);
+    meta.turns = Some(*turns);
+    meta.error = error.clone();
+    write_subagent_meta(subagent_meta_dir, &meta)
+}
+fn is_on_disk_meta_running(subagent_meta_dir: &Path) -> bool {
+    let Ok(data) = std::fs::read_to_string(subagent_meta_dir.join("meta.json")) else {
+        return false;
+    };
+    serde_json::from_str::<SubagentMeta>(&data).is_ok_and(|meta| meta.status == "running")
 }
 /// Parse `meta_path` and return it only when it is a stale `running` orphan
 /// owned by `parent_session_id` and not tracked live. Malformed metas → `None`.
@@ -2639,6 +2498,7 @@ fn completed_finish_from_inspection(inspection: &SubagentInspection) -> Option<S
 /// the coordinator still holds its terminal result, then re-emit that); a terminal
 /// meta that survived a rewound finish re-emits its real outcome; a no-meta
 /// replayed spawn → `cancelled`. Runs after replay so the finish orders after the spawn.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn reconcile_orphaned_subagents_with_backend(
     unfinished: &[(String, String)],
     backend: &xai_grok_tools::implementations::grok_build::task::backend::ChannelBackend,
@@ -2646,7 +2506,10 @@ pub(crate) async fn reconcile_orphaned_subagents_with_backend(
     parent_session_id: &str,
     gateway: &GatewaySender,
     parent_cmd_tx: Option<&mpsc::UnboundedSender<SessionCommand>>,
+    orphan_reason: &str,
+    heal_lock: Arc<tokio::sync::Mutex<()>>,
 ) {
+    let _heal_guard = heal_lock.lock().await;
     let subagents_dir = session_dir.join("subagents");
     let mut candidates: std::collections::BTreeMap<String, Option<String>> =
         std::collections::BTreeMap::new();
@@ -2682,22 +2545,38 @@ pub(crate) async fn reconcile_orphaned_subagents_with_backend(
                     .as_ref()
                     .and_then(completed_finish_from_inspection)
                 {
-                    tracing::info!(
-                        subagent_id = %subagent_id,
-                        parent_session_id,
-                        "Re-emitting finish for completed subagent with a lost terminal meta write"
-                    );
-                    emit_subagent_notification(gateway, parent_session_id, finish, parent_cmd_tx);
+                    if persist_running_meta_as_finish(&subagent_dir, m, &finish) {
+                        tracing::info!(
+                            subagent_id = %subagent_id,
+                            parent_session_id,
+                            "Re-emitting finish for completed subagent with a lost terminal meta write"
+                        );
+                        emit_subagent_notification(
+                            gateway,
+                            parent_session_id,
+                            finish,
+                            parent_cmd_tx,
+                        );
+                    }
                 } else {
                     tracing::info!(
                         subagent_id = %m.subagent_id,
                         parent_session_id,
                         "Reconciling orphaned subagent left running by a previous process"
                     );
-                    finalize_orphaned_subagent(&subagent_dir, m, gateway, parent_cmd_tx);
+                    finalize_orphaned_subagent(
+                        &subagent_dir,
+                        m,
+                        gateway,
+                        parent_cmd_tx,
+                        orphan_reason,
+                    );
                 }
             }
             Some(m) => {
+                if spawn_child.is_none() {
+                    continue;
+                }
                 tracing::info!(
                     subagent_id = %subagent_id,
                     parent_session_id,
@@ -2734,12 +2613,37 @@ pub(crate) async fn reconcile_orphaned_subagents_with_backend(
                 emit_subagent_notification(
                     gateway,
                     parent_session_id,
-                    cancelled_orphan_finish(subagent_id, child_session_id, 0),
+                    cancelled_orphan_finish(subagent_id, child_session_id, 0, orphan_reason),
                     parent_cmd_tx,
                 );
             }
         }
     }
+    drop(_heal_guard);
+}
+/// Same heal as resume, for a parent that never restarts. `unfinished` is
+/// empty so only on-disk `running` metas are candidates. Persist-first plus
+/// the per-parent lock make a second tick, sequential or overlapping, a
+/// no-op.
+pub(crate) async fn reconcile_live_orphaned_subagents(
+    backend: &xai_grok_tools::implementations::grok_build::task::backend::ChannelBackend,
+    session_dir: &Path,
+    parent_session_id: &str,
+    gateway: &GatewaySender,
+    parent_cmd_tx: Option<&mpsc::UnboundedSender<SessionCommand>>,
+    heal_lock: Arc<tokio::sync::Mutex<()>>,
+) {
+    reconcile_orphaned_subagents_with_backend(
+        &[],
+        backend,
+        session_dir,
+        parent_session_id,
+        gateway,
+        parent_cmd_tx,
+        LIVE_ORPHAN_RECONCILE_REASON,
+        heal_lock,
+    )
+    .await;
 }
 #[cfg(test)]
 mod tests;

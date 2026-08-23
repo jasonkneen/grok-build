@@ -114,7 +114,8 @@ if pt.is_file():
         "which = { workspace = true }",
     ]:
         key = dep.split("=", 1)[0].strip()
-        if key not in t:
+        # Match a Cargo dep key at line start, not the English word "which".
+        if not re.search(rf"(?m)^{re.escape(key)}\s*=", t):
             t = t.replace("[dependencies]\n", f"[dependencies]\n{dep}\n", 1)
             print("pager dep", key)
     pt.write_text(t)

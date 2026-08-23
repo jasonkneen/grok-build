@@ -11,6 +11,7 @@ indexmap = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 strum = { workspace = true }
+toml = { workspace = true }
 tracing = { workspace = true }
 agent-tui-announcements = { workspace = true }
 agent-tui-config = { workspace = true }

@@ -8,9 +8,6 @@ description = "Core host-local workspace library (FS, VCS, execution, discovery)
 [dependencies]
 anyhow = { workspace = true }
 arc-swap = { workspace = true }
-# Diagnostics HTTP server (in-guest readiness/status endpoint); pinned to the
-# workspace version already used by the sibling preview proxy.
-axum = { workspace = true }
 dunce = { workspace = true }
 agent-tui-version = { workspace = true }
 async-stream = { workspace = true }
@@ -21,9 +18,7 @@ dirs = "6"
 parking_lot = { workspace = true }
 git2 = { version = "0.20", default-features = false, features = ["vendored-libgit2"] }
 ignore = { workspace = true }
-md5 = { workspace = true }
 regex = { workspace = true }
-rusqlite = { version = "0.37", features = ["bundled"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
@@ -42,7 +37,12 @@ uuid = { workspace = true, features = ["v4", "v5", "v7"] }
 agent-tui-agent = { path = "../agent-tui-agent" }
 agent-tui-tools = { path = "../agent-tui-tools" }
 agent-tui-tools-api = { path = "../agent-tui-tools-api" }
+# `DiagHandle`, held by the hub config and threaded through `connect_hub`.
+agent-tui-diag-server = { workspace = true }
 agent-tui-workspace-client = { path = "../agent-tui-workspace-client" }
+# Daemon/process-lifecycle machinery for `bin/workspace_server.rs` only; the
+# library never references it.
+agent-tui-workspace-daemon = { path = "../agent-tui-workspace-daemon" }
 agent-tui-workspace-types = { path = "../agent-tui-workspace-types" }
 agent-tui-config = { workspace = true }
 # Leaf config value types (RemoteSettings, BoolFlag) for the folder-trust decision.
@@ -60,7 +60,8 @@ bstr = "1.12.1"
 hashbrown = "0.16.1"
 nohash-hasher = "0.2.0"
 rustc-hash = "2.1.1"
-nucleo = { workspace = true }
+# Backs `file_system`'s fuzzy path picker (matcher + background daemon).
+agent-tui-fuzzy-file-search = { workspace = true }
 indexmap = { workspace = true, features = ["serde"] }
 smallvec = { workspace = true }
 chrono = { workspace = true }
@@ -80,10 +81,10 @@ agent-tui-computer-hub-sdk = { workspace = true, features = ["metrics"] }
 agent-tui-computer-hub-mcp-adapter = { path = "../../common/agent-tui-computer-hub-mcp-adapter" }
 agent-tui-mcp = { path = "../agent-tui-mcp" }
 agent-tui-file-utils = { path = "../agent-tui-file-utils" }
+agent-tui-session-events = { workspace = true }
 agent-tui-auth = { path = "../agent-tui-auth" }
 agent-tui-telemetry = { workspace = true }
 agent-tui-tty-utils = { workspace = true }
-agent-tui-sqlite-journal = { workspace = true }
 reqwest = { workspace = true }
 agent-tui-tool-protocol = { workspace = true }
 agent-tui-tool-runtime = { workspace = true }
@@ -102,22 +103,19 @@ tracing-subscriber = { workspace = true }
 # "enable" required for the SDK's spans to record at all.
 fastrace = { workspace = true, features = ["enable"] }
 agent-tui-tracing = { workspace = true }
-rustls = { version = "0.23", default-features = false, features = ["ring", "logging", "std", "tls12"] }
+agent-tui-extra-ca = { workspace = true }
 tokio-tungstenite = { workspace = true, features = ["rustls-tls-webpki-roots"] }
 tempfile = { workspace = true }
 zstd = { workspace = true }
 wait-timeout = { workspace = true }
 
-# Only referenced by the Unix self-daemonize path (fork/setsid/dup2/chdir).
+# Raw fd/dirent/poll calls in foreign-session capability probes, the fuzzy
+# walker's rlimit guard, and the envrc reader.
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }
 
 [target.'cfg(unix)'.dev-dependencies]
 nix = { workspace = true, features = ["signal", "process"] }
-
-# Only referenced by the Windows self-daemonize path (SetStdHandle).
-[target.'cfg(windows)'.dependencies]
-windows = { workspace = true }
 
 [[bin]]
 name = "agent-tui-workspace-server"
@@ -138,7 +136,6 @@ default-bazel = [
     ]
 
 [dev-dependencies]
-filetime = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 agent-tui-test-utils = { path = "../../common/agent-tui-test-utils" }

@@ -32,6 +32,7 @@ pub(crate) fn ctx_with_toggle(toggle: HashMap<String, bool>) -> SubagentSpawnCon
             api_backend: Default::default(),
             auth_scheme: Default::default(),
             extra_headers: Default::default(),
+            extra_response_includes: Vec::new(),
             query_params: Default::default(),
             env_http_headers: Default::default(),
             context_window: 256_000,
@@ -81,7 +82,7 @@ pub(crate) fn ctx_with_toggle(toggle: HashMap<String, bool>) -> SubagentSpawnCon
         write_file_enabled: true,
         goal_enabled: false,
         background_workflows_enabled: false,
-        ask_user_question_enabled: true,
+        ask_user_question_enabled: false,
         parent_non_interactive: false,
         parent_cmd_tx: None,
         parent_session_info: None,
@@ -109,6 +110,7 @@ pub(crate) fn ctx_with_toggle(toggle: HashMap<String, bool>) -> SubagentSpawnCon
         subagents_max_depth: agent_tui_tools::implementations::grok_build::task::MAX_SUBAGENT_DEPTH,
         workflow_max_concurrent_agents:
             crate::session::workflow::host_service::DEFAULT_WORKFLOW_MAX_CONCURRENT_AGENTS,
+        media_gen_batch_limits: agent_tui_tools::media_gen_limits::MediaGenBatchLimits::default(),
         inference_idle_timeout_secs: 600,
         auto_compact_threshold_tiers: crate::agent::subagent::AutoCompactThresholdTiers::default(),
         permission_handle: None,
@@ -141,39 +143,5 @@ pub(crate) fn ctx_with_toggle(toggle: HashMap<String, bool>) -> SubagentSpawnCon
         parent_terminal_backend: None,
         parent_notification_handle: None,
         parent_scheduler_handle: None,
-    }
-}
-#[derive(Default)]
-pub(crate) struct DummyLspDispatch;
-#[async_trait::async_trait]
-impl agent_tui_tools::implementations::lsp::LspBackend for DummyLspDispatch {
-    fn ensure_started_background(&self) {}
-    async fn ensure_ready(&self) -> Result<(), String> {
-        Ok(())
-    }
-    fn is_ready(&self) -> bool {
-        true
-    }
-    async fn dispatch(
-        &self,
-        _input: &agent_tui_tools::implementations::lsp::LspToolInput,
-    ) -> agent_tui_tools::implementations::lsp::LspToolResult {
-        agent_tui_tools::implementations::lsp::LspToolResult {
-            text: String::new(),
-            is_error: false,
-        }
-    }
-    async fn drain_diagnostics(
-        &self,
-        _timeout: std::time::Duration,
-    ) -> Option<agent_tui_tools::implementations::lsp::DiagnosticsSummary> {
-        None
-    }
-    async fn notify_file_changed(&self, _path: &std::path::Path, _content: &str) {}
-    async fn read_diagnostics(
-        &self,
-        _paths: &[std::path::PathBuf],
-    ) -> Vec<agent_tui_tools::implementations::lsp::FileDiagnosticEntry> {
-        vec![]
     }
 }

@@ -414,7 +414,7 @@ pub fn init_tracing() -> TracingHandle {
     let (make_writer, rx) = TracingChannelMakeWriter::new();
     let payload_level = "off";
     let directives = format!(
-        "agent_tui_shell=info,agent_tui_pager=trace,agent_tui_tools=info,agent_tui_acp_lib=info,{RMCP_SSE_NOISE_TARGET}=error,sampling_log=off,{ACP_UPDATE_TARGET}=debug,{ACP_UPDATE_PAYLOAD_TARGET}={payload_level}"
+        "agent_tui_shell=info,agent_tui_pager=trace,agent_tui_tools=info,agent_tui_session_search=info,agent_tui_acp_lib=info,{RMCP_SSE_NOISE_TARGET}=error,sampling_log=off,{ACP_UPDATE_TARGET}=debug,{ACP_UPDATE_PAYLOAD_TARGET}={payload_level}"
     );
     let env_filter = EnvFilter::builder()
         .with_default_directive(LevelFilter::WARN.into())
@@ -427,7 +427,7 @@ pub fn init_tracing() -> TracingHandle {
         agent_tui_telemetry::otel_layer::OtelClientInfo {
             client_name: "grok-pager",
             client_version: agent_tui_version::VERSION,
-            service_version: env!("VERSION_WITH_COMMIT"),
+            service_version: agent_tui_version::full_version(),
             app_entrypoint: "tui",
         },
         agent_tui_shell::auth::credential_provider::build_default_otel_layer_config(),
@@ -445,7 +445,7 @@ pub fn init_tracing() -> TracingHandle {
     agent_tui_telemetry::external::init(
         agent_tui_shell::agent::config::resolve_external_otel_config(
             agent_tui_telemetry::external::config::ExternalClientInfo {
-                service_version: env!("VERSION_WITH_COMMIT").to_owned(),
+                service_version: agent_tui_version::full_version().to_owned(),
                 client_version: agent_tui_version::VERSION.to_owned(),
                 app_entrypoint: "tui".to_owned(),
             },

@@ -10,13 +10,14 @@ default-bazel = []
 
 [dependencies]
 indexmap = { workspace = true }
-regex = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 strum = { workspace = true }
 tokio = { workspace = true, features = ["sync", "rt", "macros"] }
 tokio-util = { workspace = true }
 tracing = { workspace = true }
+# `CompactionDetail`, embedded in `CompactionMode::Segments`.
+agent-tui-compaction-transcript = { workspace = true }
 agent-tui-compaction = { path = "../../common/agent-tui-compaction" }
 agent-tui-sampling-types = { path = "../agent-tui-sampling-types" }
 agent-tui-token-estimation = { workspace = true }

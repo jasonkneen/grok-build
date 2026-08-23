@@ -10,19 +10,26 @@ members = [
     "crates/codegen/ptyctl",
     "crates/codegen/ptyctl-cli",
     "crates/codegen/agent-tui-acp-lib",
+    "crates/codegen/agent-tui-active-sessions",
     "crates/codegen/agent-tui-agent-lifecycle",
+    "crates/codegen/agent-tui-bundle",
     "crates/codegen/agent-tui-chat-state",
     "crates/codegen/agent-tui-codebase-graph",
+    "crates/codegen/agent-tui-compaction-transcript",
     "crates/codegen/agent-tui-crash-handler",
+    "crates/codegen/agent-tui-diag-server",
     "crates/codegen/agent-tui-fast-worktree",
     "crates/codegen/agent-tui-file-utils",
+    "crates/codegen/agent-tui-foreign-sessions",
     "crates/codegen/agent-tui-fsnotify",
+    "crates/codegen/agent-tui-fuzzy-file-search",
     "crates/codegen/agent-tui-gix-status",
     "crates/codegen/agent-tui-agent",
     "crates/codegen/agent-tui-announcements",
     "crates/codegen/agent-tui-auth",
     "crates/codegen/agent-tui-codex-runtime",
     "crates/codegen/agent-tui-claude-runtime",
+    "crates/codegen/agent-tui-home",
     "crates/codegen/agent-tui-lazar-runtime",
     "crates/codegen/agent-tui-hermes-runtime",
     "crates/codegen/agent-tui-config",
@@ -39,6 +46,7 @@ members = [
     "crates/codegen/agent-tui-models",
     "crates/codegen/agent-tui-pager",
     "crates/codegen/agent-tui-bin",
+    "crates/codegen/agent-tui-pager-diff",
     "crates/codegen/agent-tui-pager-minimal",
     "crates/codegen/agent-tui-pager-pty-harness",
     "crates/codegen/agent-tui-pager-render",
@@ -48,10 +56,13 @@ members = [
     "crates/codegen/agent-tui-sampling-types",
     "crates/codegen/agent-tui-sandbox",
     "crates/codegen/agent-tui-secrets",
+    "crates/codegen/agent-tui-session-events",
+    "crates/codegen/agent-tui-session-search",
     "crates/codegen/agent-tui-shared",
     "crates/codegen/agent-tui-shell",
     "crates/codegen/agent-tui-shell-base",
     "crates/codegen/agent-tui-shell-session-support",
+    "crates/codegen/agent-tui-status-line",
     "crates/codegen/agent-tui-subagent-resolution",
     "crates/codegen/agent-tui-telemetry",
     "crates/codegen/agent-tui-test-support",
@@ -62,6 +73,7 @@ members = [
     "crates/codegen/agent-tui-voice",
     "crates/codegen/agent-tui-workspace",
     "crates/codegen/agent-tui-workspace-client",
+    "crates/codegen/agent-tui-workspace-daemon",
     "crates/codegen/agent-tui-workspace-types",
     "crates/codegen/agent-tui-hooks-plugins-types",
     "crates/codegen/agent-tui-hunk-tracker",
@@ -117,6 +129,7 @@ async-stream = "0.3"
 async-trait = "0.1"
 axum = { version = "0.8", features = ["macros", "ws"] }
 backon = { version = "1.6" }
+axum-server = "0.8"
 backtrace = "0.3"
 base64 = "0.22"
 blake3 = "1"
@@ -134,7 +147,7 @@ ctor = "0.4"
 crossterm = "0.28"
 cryptify = "3.2"
 dashmap = "6"
-derive_more = { version = "2", features = ["add", "add_assign", "debug", "deref", "deref_mut", "display", "from", "from_str", "into", "into_iterator", "try_into"] }
+derive_more = { version = "2", features = ["add", "add_assign", "debug", "deref", "deref_mut", "display", "from", "from_str", "into", "into_iterator", "as_ref", "try_into"] }
 dhat = "0.3"
 dirs = "5.0"
 documented = "0.9"
@@ -179,6 +192,7 @@ libc = "0.2"
 linkify = "0.10"
 lipsum = "0.9"
 log = { version = "0.4", features = ["kv", "kv_unstable"] }
+loom = "0.7"
 md5 = "0.8"
 mermaid-to-svg = { path = "third_party/mermaid-to-svg" }
 minijinja = "2.9"
@@ -226,6 +240,7 @@ rsa = "0.9"
 runfiles = "0.1"
 rustls = { version = "0.23", features = ["aws-lc-rs"] }
 rustc-hash = "2"
+rustls-native-certs = "0.8"
 schemars = "1"
 scraper = "0.23"
 semver = "1"
@@ -274,6 +289,8 @@ tracing-subscriber = { version = "0.3.23", default-features = false, features = 
 ts-rs = "12.0"
 tui-scrollbar = "0.2"
 two-face = { version = "0.4", default-features = false, features = ["syntect-fancy"] }
+unicode-bidi = "0.3"
+unicode-bidi-mirroring = "0.4"
 unicode-normalization = "0.1"
 unicode-segmentation = "1.12.0"
 unicode-width = "0.2"
@@ -292,10 +309,16 @@ windows = { version = "0.61", features = ["Win32_Security", "Win32_Security_Auth
 wiremock = "0.6"
 wl-clipboard-rs = "0.9"
 agent-tui-acp-lib = { path = "crates/codegen/agent-tui-acp-lib" }
+agent-tui-active-sessions = { path = "crates/codegen/agent-tui-active-sessions" }
 agent-tui-agent-lifecycle = { path = "crates/codegen/agent-tui-agent-lifecycle" }
+agent-tui-bundle = { path = "crates/codegen/agent-tui-bundle" }
 agent-tui-circuit-breaker = { path = "crates/common/agent-tui-circuit-breaker" }
+agent-tui-compaction-transcript = { path = "crates/codegen/agent-tui-compaction-transcript" }
 agent-tui-computer-hub-core = { path = "crates/common/agent-tui-computer-hub-core" }
 agent-tui-computer-hub-sdk = { path = "crates/common/agent-tui-computer-hub-sdk" }
+agent-tui-diag-server = { path = "crates/codegen/agent-tui-diag-server" }
+agent-tui-foreign-sessions = { path = "crates/codegen/agent-tui-foreign-sessions" }
+agent-tui-fuzzy-file-search = { path = "crates/codegen/agent-tui-fuzzy-file-search" }
 agent-tui-gix-status = { path = "crates/codegen/agent-tui-gix-status" }
 agent-tui-agent = { path = "crates/codegen/agent-tui-agent" }
 agent-tui-announcements = { path = "crates/codegen/agent-tui-announcements" }
@@ -304,6 +327,7 @@ agent-tui-config = { path = "crates/codegen/agent-tui-config" }
 agent-tui-config-types = { path = "crates/codegen/agent-tui-config-types" }
 agent-tui-env = { path = "crates/codegen/agent-tui-env" }
 agent-tui-extra-ca = { path = "crates/codegen/agent-tui-extra-ca" }
+agent-tui-home = { path = "crates/codegen/agent-tui-home" }
 agent-tui-http = { path = "crates/codegen/agent-tui-http" }
 agent-tui-markdown = { path = "crates/codegen/agent-tui-markdown" }
 agent-tui-markdown-core = { path = "crates/codegen/agent-tui-markdown-core" }
@@ -313,6 +337,8 @@ agent-tui-mermaid = { path = "crates/codegen/agent-tui-mermaid" }
 agent-tui-models = { path = "crates/codegen/agent-tui-models" }
 agent-tui-sampler = { path = "crates/codegen/agent-tui-sampler" }
 agent-tui-secrets = { path = "crates/codegen/agent-tui-secrets" }
+agent-tui-session-events = { path = "crates/codegen/agent-tui-session-events" }
+agent-tui-session-search = { path = "crates/codegen/agent-tui-session-search" }
 agent-tui-shared = { path = "crates/codegen/agent-tui-shared" }
 agent-tui-codex-runtime = { path = "crates/codegen/agent-tui-codex-runtime" }
 agent-tui-claude-runtime = { path = "crates/codegen/agent-tui-claude-runtime" }
@@ -321,12 +347,14 @@ agent-tui-hermes-runtime = { path = "crates/codegen/agent-tui-hermes-runtime" }
 agent-tui-shell = { path = "crates/codegen/agent-tui-shell" }
 agent-tui-shell-base = { path = "crates/codegen/agent-tui-shell-base" }
 agent-tui-shell-session-support = { path = "crates/codegen/agent-tui-shell-session-support" }
+agent-tui-status-line = { path = "crates/codegen/agent-tui-status-line" }
 agent-tui-telemetry = { path = "crates/codegen/agent-tui-telemetry" }
 agent-tui-test-support = { path = "crates/codegen/agent-tui-test-support" }
 agent-tui-tools = { path = "crates/codegen/agent-tui-tools" }
 agent-tui-tools-api = { path = "crates/codegen/agent-tui-tools-api" }
 agent-tui-version = { path = "crates/codegen/agent-tui-version" }
 agent-tui-workspace = { path = "crates/codegen/agent-tui-workspace" }
+agent-tui-workspace-daemon = { path = "crates/codegen/agent-tui-workspace-daemon" }
 agent-tui-workspace-types = { path = "crates/codegen/agent-tui-workspace-types" }
 agent-tui-hooks-plugins-types = { path = "crates/codegen/agent-tui-hooks-plugins-types" }
 agent-tui-interjection-core = { path = "crates/common/agent-tui-interjection-core" }

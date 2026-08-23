@@ -21,6 +21,7 @@ toml = { workspace = true }
 tracing = { workspace = true }
 urlencoding = { workspace = true }
 which = { workspace = true }
+agent-tui-home = { workspace = true }
 agent-tui-tty-utils = { workspace = true }
 agent-tui-version = { workspace = true }
 

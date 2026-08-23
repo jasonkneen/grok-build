@@ -49,7 +49,9 @@ serde_json = { workspace = true }
 dunce = { workspace = true }
 semver = { workspace = true }
 agent-tui-tty-utils = { workspace = true }
+agent-tui-active-sessions = { workspace = true }
 agent-tui-config = { workspace = true }
+agent-tui-extra-ca = { workspace = true }
 agent-tui-sandbox = { path = "../agent-tui-sandbox", default-features = false }
 rustls = { version = "0.23", default-features = false, features = [
     "ring",

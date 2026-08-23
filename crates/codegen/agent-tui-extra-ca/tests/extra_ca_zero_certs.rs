@@ -16,7 +16,6 @@ fn configured_garbage_file_yields_zero_roots_and_builds() {
 
     assert!(agent_tui_extra_ca::extra_root_ders().is_empty());
 
-    agent_tui_extra_ca::with_extra_root_certificates(reqwest::Client::builder())
-        .build()
+    agent_tui_extra_ca::build_reqwest_client(|builder| builder)
         .expect("client builds after zero-cert configured file");
 }

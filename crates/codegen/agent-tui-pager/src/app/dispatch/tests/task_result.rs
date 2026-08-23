@@ -475,9 +475,9 @@ fn stale_workflows_result_does_not_repaint_replaced_session_modal() {
 }
 
 fn foreign_resume_hint(
-    tool: agent_tui_workspace::foreign_sessions::ForeignSessionTool,
-) -> agent_tui_workspace::foreign_sessions::RecentForeignSession {
-    agent_tui_workspace::foreign_sessions::RecentForeignSession {
+    tool: agent_tui_foreign_sessions::ForeignSessionTool,
+) -> agent_tui_foreign_sessions::RecentForeignSession {
+    agent_tui_foreign_sessions::RecentForeignSession {
         tool,
         native_id: "native-session".into(),
         age: std::time::Duration::from_secs(30),
@@ -487,11 +487,10 @@ fn foreign_resume_hint(
 #[test]
 fn foreign_resume_results_require_launch_token_and_canonical_cwd() {
     let mut launch = test_app();
-    launch.foreign_session_compat =
-        agent_tui_workspace::foreign_sessions::EnabledForeignSessionSources {
-            cursor: true,
-            ..Default::default()
-        };
+    launch.foreign_session_compat = agent_tui_foreign_sessions::EnabledForeignSessionSources {
+        cursor: true,
+        ..Default::default()
+    };
     let Effect::CanonicalizeForeignResumeCwd {
         requested_cwd,
         launch_token,
@@ -525,14 +524,14 @@ fn foreign_resume_results_require_launch_token_and_canonical_cwd() {
             canonical_cwd: canonical_cwd.clone(),
             launch_token,
             hint: Some(foreign_resume_hint(
-                agent_tui_workspace::foreign_sessions::ForeignSessionTool::Cursor,
+                agent_tui_foreign_sessions::ForeignSessionTool::Cursor,
             )),
         }),
         &mut launch,
     );
     assert_eq!(
         launch.foreign_resume_hint().map(|hint| hint.tool),
-        Some(agent_tui_workspace::foreign_sessions::ForeignSessionTool::Cursor)
+        Some(agent_tui_foreign_sessions::ForeignSessionTool::Cursor)
     );
 
     let mut stale = test_app();
@@ -550,7 +549,7 @@ fn foreign_resume_results_require_launch_token_and_canonical_cwd() {
             canonical_cwd: canonical_cwd.clone(),
             launch_token: launch_token + 1,
             hint: Some(foreign_resume_hint(
-                agent_tui_workspace::foreign_sessions::ForeignSessionTool::Codex,
+                agent_tui_foreign_sessions::ForeignSessionTool::Codex,
             )),
         }),
         &mut stale,
@@ -572,11 +571,10 @@ fn foreign_resume_results_require_launch_token_and_canonical_cwd() {
 #[test]
 fn foreign_resume_result_rejects_startup_conflict_before_completion() {
     let mut app = test_app();
-    app.foreign_session_compat =
-        agent_tui_workspace::foreign_sessions::EnabledForeignSessionSources {
-            cursor: true,
-            ..Default::default()
-        };
+    app.foreign_session_compat = agent_tui_foreign_sessions::EnabledForeignSessionSources {
+        cursor: true,
+        ..Default::default()
+    };
     let Effect::CanonicalizeForeignResumeCwd {
         requested_cwd,
         launch_token,
@@ -597,7 +595,7 @@ fn foreign_resume_result_rejects_startup_conflict_before_completion() {
             canonical_cwd,
             launch_token,
             hint: Some(foreign_resume_hint(
-                agent_tui_workspace::foreign_sessions::ForeignSessionTool::Cursor,
+                agent_tui_foreign_sessions::ForeignSessionTool::Cursor,
             )),
         }),
         &mut app,
@@ -616,6 +614,7 @@ fn x11_primary_hint_requires_canonical_full_miss_outcome() {
     let target = ClipboardPasteTarget::AgentPrompt {
         agent_id: AgentId(0),
         images_dir: None,
+        from_feedback_pane: false,
     };
 
     for completion in [
@@ -682,6 +681,7 @@ fn x11_primary_hint_routes_to_originating_agent() {
     let target = crate::app::actions::ClipboardPasteTarget::AgentPrompt {
         agent_id: origin,
         images_dir: None,
+        from_feedback_pane: false,
     };
 
     maybe_show_x11_primary_paste_hint(
@@ -741,6 +741,7 @@ fn clipboard_failure_routes_to_originating_agent_without_duplicate() {
     let target = crate::app::actions::ClipboardPasteTarget::AgentPrompt {
         agent_id: origin,
         images_dir: None,
+        from_feedback_pane: false,
     };
 
     show_clipboard_failure(

@@ -30,16 +30,11 @@ pub(crate) enum ExternalPromptEditorAccess {
     OwnedElsewhere,
 }
 impl AgentView {
-    /// Minimal's composer stays logically focused when Vim startup leaves the
-    /// legacy pane field on Scrollback; overlays and dropdowns still own input.
-    pub(crate) fn external_prompt_editor_access(
-        &self,
-        minimal_logical_prompt: bool,
-    ) -> ExternalPromptEditorAccess {
-        let pane_owns_prompt = minimal_logical_prompt || self.active_pane == AgentPane::Prompt;
+    /// The composer is the logical editing surface regardless of pane focus
+    /// (like the other global chords); overlays and dropdowns still own input.
+    pub(crate) fn external_prompt_editor_access(&self) -> ExternalPromptEditorAccess {
         let owned_elsewhere = !matches!(self.prompt_mode, super::PromptMode::Normal)
             || self.active_subagent.is_some()
-            || !pane_owns_prompt
             || self.active_modal.is_some()
             || self.extensions_modal.is_some()
             || self.agents_modal.is_some()
@@ -52,11 +47,9 @@ impl AgentView {
             || self.gboom.is_some()
             || self.show_goal_detail
             || self.btw_focused
-            || !self.permission_queue.is_empty()
-            || self.question_view.is_some()
+            || self.blocking_card().is_some()
             || self.plan_approval_view.is_some()
             || self.casual_commenting_range.is_some()
-            || self.cancel_turn_view.is_some()
             || self.rewind_state.is_some()
             || self.inline_edit.is_some()
             || self.jump_state.is_some()
@@ -86,6 +79,8 @@ impl AgentView {
             && self.video_viewer.is_none()
             && self.gboom.is_none()
             && self.extensions_modal.is_none()
+            && self.agents_modal.is_none()
+            && self.persona_detail.is_none()
             && self.btw_state.is_none()
             && self.scrollback_search.is_none()
     }
@@ -96,9 +91,6 @@ impl AgentView {
     }
     /// Whether FocusGained should move focus from Scrollback → Prompt.
     ///
-    /// Needs-input overlays (permission / plan / cancel-turn / question) always
-    /// win, independent of `vim_mode` and turn idle/busy. Otherwise, idle non-vim
-    /// restores Prompt so the user can type/paste after tabbing back.
     pub(crate) fn should_restore_prompt_on_focus_gained(&self) -> bool {
         if self.active_pane != AgentPane::Scrollback {
             return false;
@@ -114,13 +106,17 @@ impl AgentView {
     /// Surfaces that own input ahead of the dashboard overlay cascade.
     /// That cascade runs before `handle_input`, so without this guard Left/Esc
     /// on an empty prompt would exit the overlay instead of reaching `/gboom`
-    /// (turn/close), video (seek/close), or image (close).
+    /// (turn/close), video (seek/close), image (close), `/agents`, persona
+    /// detail, or the block viewer.
     pub(super) fn modal_owns_input(&self) -> bool {
         self.extensions_modal.is_some()
             || self.active_modal.is_some()
             || self.gboom.is_some()
             || self.video_viewer.is_some()
             || self.image_viewer.is_some()
+            || self.agents_modal.is_some()
+            || self.persona_detail.is_some()
+            || self.block_viewer.is_some()
     }
     /// Prompt pane focused with an empty draft and no overlay or prompt-local
     /// sub-state owning keys — the state where a bare Left backs out of the
@@ -463,7 +459,7 @@ impl AgentView {
                     .hit_subagent_frame_close
                     .contains(mouse.column, mouse.row)
             {
-                self.active_subagent = None;
+                self.close_subagent_fullscreen();
                 return InputOutcome::Changed;
             }
             if let Event::Mouse(mouse) = ev
@@ -483,7 +479,7 @@ impl AgentView {
                 && key.kind != KeyEventKind::Release
                 && (key!('q').matches(key) || key.code == KeyCode::Esc)
             {
-                self.active_subagent = None;
+                self.close_subagent_fullscreen();
                 return InputOutcome::Changed;
             }
             if let Some(child_view) = self.subagent_views.get_mut(child_sid) {
@@ -687,7 +683,7 @@ impl AgentView {
                 _ => InputOutcome::Changed,
             };
         }
-        if self.line_viewer.is_some() {
+        if self.line_viewer.is_some() && self.focused_card() != Some(BlockingCard::Permission) {
             if let Event::Mouse(mouse) = ev
                 && mouse.kind == MouseEventKind::Down(MouseButton::Left)
                 && self.hit_voice_stop_button.contains(mouse.column, mouse.row)
@@ -974,6 +970,43 @@ impl AgentView {
                 _ => InputOutcome::Changed,
             };
         }
+        if self.focused_card() == Some(BlockingCard::Question) {
+            return match ev {
+                Event::Key(key) if key.kind != KeyEventKind::Release => {
+                    if key!('q', CONTROL).matches(key) {
+                        return InputOutcome::Unchanged;
+                    }
+                    self.handle_question_key(key)
+                }
+                Event::Mouse(mouse) => self.handle_question_mouse(mouse),
+                Event::Paste(text) => {
+                    let in_input = self
+                        .question_view
+                        .as_ref()
+                        .map(|qv| qv.focus == crate::views::question_view::QuestionFocus::InputMode)
+                        .unwrap_or(false);
+                    if in_input {
+                        self.route_question_paste(text)
+                    } else {
+                        InputOutcome::Changed
+                    }
+                }
+                _ => InputOutcome::Changed,
+            };
+        }
+        if self.focused_card() == Some(BlockingCard::McpElicitation) {
+            return match ev {
+                Event::Key(key) if key.kind != KeyEventKind::Release => {
+                    if key!('q', CONTROL).matches(key) {
+                        return InputOutcome::Unchanged;
+                    }
+                    self.handle_elicitation_key(key)
+                }
+                Event::Paste(text) => self.handle_elicitation_paste(text),
+                Event::Mouse(mouse) => self.handle_elicitation_mouse(mouse),
+                _ => InputOutcome::Changed,
+            };
+        }
         if self.rewind_state.is_some() {
             return match ev {
                 Event::Key(key) if key.kind != crossterm::event::KeyEventKind::Release => {
@@ -1035,30 +1068,6 @@ impl AgentView {
                 _ => InputOutcome::Unchanged,
             };
         }
-        if self.focused_card() == Some(BlockingCard::Question) {
-            return match ev {
-                Event::Key(key) if key.kind != KeyEventKind::Release => {
-                    if key!('q', CONTROL).matches(key) {
-                        return InputOutcome::Unchanged;
-                    }
-                    self.handle_question_key(key)
-                }
-                Event::Mouse(mouse) => self.handle_question_mouse(mouse),
-                Event::Paste(text) => {
-                    let in_input = self
-                        .question_view
-                        .as_ref()
-                        .map(|qv| qv.focus == crate::views::question_view::QuestionFocus::InputMode)
-                        .unwrap_or(false);
-                    if in_input {
-                        self.route_popup_paste(text)
-                    } else {
-                        InputOutcome::Changed
-                    }
-                }
-                _ => InputOutcome::Changed,
-            };
-        }
         if let Event::Key(key) = ev
             && key.kind != KeyEventKind::Release
             && registry.matches_id(ActionId::SendToBackground, key)
@@ -1090,6 +1099,12 @@ impl AgentView {
                 {
                     return outcome;
                 }
+                if self.active_pane == AgentPane::Scrollback
+                    && !self.vim_mode
+                    && self.no_input_overlay_pending()
+                {
+                    return InputOutcome::ActionThenForward(Action::FocusPrompt);
+                }
                 if self.active_pane == AgentPane::Prompt {
                     self.ephemeral_tip
                         .clear(crate::tips::clipboard_focus::CLIPBOARD_IMAGE_TIP_KEY);
@@ -1097,27 +1112,9 @@ impl AgentView {
                     if let Some((outcome, _)) = self.try_handle_dropped_paths_paste(text) {
                         return outcome;
                     }
-                    #[cfg(any(target_os = "macos", target_os = "windows"))]
-                    let attachment_change_count = if bracketed_paste_should_probe(text) {
-                        crate::clipboard::attachment_probe_gate(Some(text))
-                    } else {
-                        None
-                    };
-                    let (outcome, synchronous_text_insertion) =
-                        self.insert_bracketed_prompt_text(text);
-                    #[cfg(any(target_os = "macos", target_os = "windows"))]
-                    if let Some(change_count) = attachment_change_count {
-                        self.enqueue_clipboard_attachment_probe(
-                            crate::app::actions::ClipboardPasteSource::BracketedInserted {
-                                text: text.to_owned(),
-                                insertion: synchronous_text_insertion,
-                            },
-                            change_count,
-                        );
-                    }
-                    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-                    let _ = synchronous_text_insertion;
-                    outcome
+                    self.probe_attachment_around_bracketed_insert(text, |view| {
+                        view.insert_bracketed_prompt_text(text)
+                    })
                 } else {
                     let consumed = match self.active_pane {
                         AgentPane::Todo => self.todo.handle_paste(text),
@@ -1167,7 +1164,7 @@ impl AgentView {
         }
         if let Event::Key(key) = ev
             && key.kind != KeyEventKind::Release
-            && key!('s', CONTROL).matches(key)
+            && registry.matches_id(ActionId::OpenSessions, key)
         {
             self.active_modal = Some(ActiveModal::SessionPicker {
                 state: crate::views::picker::PickerState::default(),
@@ -1364,7 +1361,7 @@ impl AgentView {
                 }
             }
             ActionId::EditPromptExternal => {
-                if self.external_prompt_editor_access(true)
+                if self.external_prompt_editor_access()
                     == ExternalPromptEditorAccess::OwnedElsewhere
                 {
                     InputOutcome::Changed
@@ -1998,6 +1995,7 @@ mod btw_focus_tests {
             &crate::app::bundle::BundleState::default(),
             None,
             None,
+            None,
         ));
         agents.handle_minimal_input(&key(KeyCode::Esc), &reg);
         assert!(agents.agents_modal.is_none(), "agents modal handled Esc");
@@ -2306,6 +2304,7 @@ mod esc_would_cancel_turn_tests {
             &crate::app::bundle::BundleState::default(),
             None,
             None,
+            None,
         ));
         assert!(
             !agent.esc_would_cancel_turn(false),
@@ -2570,5 +2569,83 @@ mod rich_textarea_paste_routing_tests {
             Some("a中\nlineb")
         );
         assert_eq!(agent.prompt.text(), "hidden prompt");
+    }
+}
+/// Pasting while the scrollback pane holds the keyboard (prompt unfocused) must land in
+/// the composer, mirroring how a typed character focus-forwards into the prompt.
+#[cfg(test)]
+mod scrollback_paste_focus_forward_tests {
+    use super::test_fixtures::{make_agent, make_followup_permission_state};
+    use super::{AgentPane, AgentView};
+    use crate::actions::ActionRegistry;
+    use crate::app::actions::Action;
+    use crate::app::app_view::InputOutcome;
+    use crossterm::event::Event;
+    fn scrollback_agent() -> (AgentView, ActionRegistry) {
+        let mut agent = make_agent();
+        agent.vim_mode = false;
+        agent.set_active_pane(AgentPane::Scrollback, true);
+        (agent, ActionRegistry::defaults())
+    }
+    /// The `ActionThenForward` round-trip the event loop performs: dispatch `FocusPrompt`
+    /// to focus the prompt pane, then re-process the same paste through it so the text lands.
+    #[test]
+    fn paste_from_scrollback_round_trip_lands_in_composer() {
+        let (mut agent, reg) = scrollback_agent();
+        let paste = Event::Paste("pasted text".to_owned());
+        assert!(matches!(
+            agent.handle_input(&paste, &reg),
+            InputOutcome::ActionThenForward(Action::FocusPrompt)
+        ));
+        agent.set_active_pane(AgentPane::Prompt, false);
+        let out = agent.handle_input(&paste, &reg);
+        assert!(matches!(out, InputOutcome::Changed));
+        assert_eq!(agent.prompt.text(), "pasted text");
+    }
+    /// A parked blocking card stays parked: `FocusPrompt` would unpark it and the
+    /// overlay would swallow the re-dispatched paste, so a paste here is inert.
+    #[test]
+    fn paste_from_scrollback_does_not_unpark_a_pending_overlay() {
+        let (mut agent, reg) = scrollback_agent();
+        agent
+            .permission_queue
+            .push_back(make_followup_permission_state());
+        assert!(agent.parked_card().is_some(), "card should be parked");
+        assert!(agent.focused_card().is_none());
+        let out = agent.handle_input(&Event::Paste("hello".to_owned()), &reg);
+        assert!(
+            matches!(out, InputOutcome::Unchanged),
+            "paste must not unpark a pending overlay, got {out:?}"
+        );
+        assert!(agent.parked_card().is_some(), "card must stay parked");
+        assert_eq!(agent.active_pane, AgentPane::Scrollback);
+    }
+    fn make_test_png(width: u32, height: u32) -> Vec<u8> {
+        use image::{ImageBuffer, Rgba};
+        let img: ImageBuffer<Rgba<u8>, Vec<u8>> =
+            ImageBuffer::from_pixel(width, height, Rgba([128, 64, 32, 255]));
+        let mut buf = Vec::new();
+        img.write_to(&mut std::io::Cursor::new(&mut buf), image::ImageFormat::Png)
+            .unwrap();
+        buf
+    }
+    /// A dragged image arrives as a `file://` bracketed paste; from a focused
+    /// scrollback it takes the same focus-forward round trip as a text paste.
+    #[test]
+    fn dragging_image_while_scrollback_focused_attaches_to_composer() {
+        let (mut agent, reg) = scrollback_agent();
+        let dir = tempfile::tempdir().unwrap();
+        let png = dir.path().join("drag.png");
+        std::fs::write(&png, make_test_png(8, 8)).unwrap();
+        let drop = Event::Paste(format!("file://{}", png.display()));
+        assert!(matches!(
+            agent.handle_input(&drop, &reg),
+            InputOutcome::ActionThenForward(Action::FocusPrompt)
+        ));
+        agent.set_active_pane(AgentPane::Prompt, false);
+        let out = agent.handle_input(&drop, &reg);
+        assert!(matches!(out, InputOutcome::Changed));
+        assert_eq!(agent.prompt.images.len(), 1);
+        assert!(agent.prompt.text().contains("[Image #1]"));
     }
 }

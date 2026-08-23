@@ -85,6 +85,7 @@ fn external_stream_gates_on_end_to_end() {
         hook_names: vec![],
         agents_md_dir_names: vec![],
         memory_enabled: false,
+        memory_retrieval_mode: agent_tui_telemetry::events::MemoryRetrievalMode::Disabled,
         is_git_repo: true,
         auto_update: None,
     });
@@ -106,8 +107,9 @@ fn external_stream_gates_on_end_to_end() {
     });
     agent_tui_telemetry::log_event(agent_tui_telemetry::events::ToolCallCompleted {
         tool_name: "github__create_issue".into(),
-        outcome: agent_tui_file_utils::events::types::ToolOutcome::Success,
+        outcome: agent_tui_session_events::types::ToolOutcome::Success,
         duration_ms: 12,
+        tool_result_size_bytes: None,
         file_path: Some("/tmp/projectdir/config.toml".into()),
         parameters: Some(serde_json::json!({
             "marker": PARAM_MARK,

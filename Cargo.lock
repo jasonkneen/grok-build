@@ -85,6 +85,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "agent-tui-active-sessions"
+version = "0.1.0"
+dependencies = [
+ "agent-client-protocol",
+ "agent-tui-config",
+ "chrono",
+ "fs2",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tracing",
+ "windows 0.61.3",
+]
+
+[[package]]
 name = "agent-tui-agent"
 version = "0.1.0"
 dependencies = [
@@ -155,8 +171,10 @@ name = "agent-tui-bin"
 version = "1.0.0"
 dependencies = [
  "agent-tui-acp-lib",
+ "agent-tui-active-sessions",
  "agent-tui-config",
  "agent-tui-crash-handler",
+ "agent-tui-extra-ca",
  "agent-tui-pager",
  "agent-tui-pager-minimal",
  "agent-tui-sandbox",
@@ -186,14 +204,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "agent-tui-bundle"
+version = "0.1.0"
+dependencies = [
+ "agent-tui-config",
+ "anyhow",
+ "flate2",
+ "prod-mc-cli-chat-proxy-types",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tar",
+ "tempfile",
+]
+
+[[package]]
 name = "agent-tui-chat-state"
 version = "0.1.0"
 dependencies = [
  "agent-tui-compaction",
+ "agent-tui-compaction-transcript",
  "agent-tui-sampling-types",
  "agent-tui-token-estimation",
  "indexmap",
- "regex",
  "serde",
  "serde_json",
  "strum 0.27.2",
@@ -286,6 +319,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "agent-tui-compaction-transcript"
+version = "0.1.0"
+dependencies = [
+ "agent-tui-sampling-types",
+ "regex",
+ "serde_json",
+ "strum 0.27.2",
+]
+
+[[package]]
 name = "agent-tui-computer-hub-core"
 version = "0.1.0"
 dependencies = [
@@ -365,6 +408,7 @@ dependencies = [
 name = "agent-tui-config"
 version = "0.1.0"
 dependencies = [
+ "agent-tui-home",
  "agent-tui-tty-utils",
  "agent-tui-version",
  "base64",
@@ -397,6 +441,7 @@ dependencies = [
  "serde",
  "serde_json",
  "strum 0.27.2",
+ "toml",
  "tracing",
 ]
 
@@ -412,6 +457,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "agent-tui-diag-server"
+version = "0.1.0"
+dependencies = [
+ "agent-tui-version",
+ "anyhow",
+ "axum",
+ "reqwest 0.12.24",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "agent-tui-env"
 version = "0.1.0"
 dependencies = [
@@ -423,10 +483,14 @@ dependencies = [
 name = "agent-tui-extra-ca"
 version = "0.1.0"
 dependencies = [
+ "base64",
+ "rcgen",
  "reqwest 0.12.24",
  "rustls",
+ "rustls-native-certs",
  "tempfile",
  "tracing",
+ "webpki-roots 0.26.11",
 ]
 
 [[package]]
@@ -434,6 +498,7 @@ name = "agent-tui-fast-worktree"
 version = "0.1.0"
 dependencies = [
  "agent-tui-gix-status",
+ "agent-tui-home",
  "agent-tui-sqlite-journal",
  "agent-tui-test-utils",
  "agent-tui-tty-utils",
@@ -467,6 +532,7 @@ version = "0.1.0"
 dependencies = [
  "agent-tui-auth",
  "agent-tui-circuit-breaker",
+ "agent-tui-extra-ca",
  "agent-tui-test-utils",
  "agent-tui-version",
  "anyhow",
@@ -492,7 +558,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "strum 0.27.2",
  "tempfile",
  "tokio",
  "tokio-stream",
@@ -501,6 +566,25 @@ dependencies = [
  "tracing-opentelemetry",
  "tracing-subscriber",
  "url",
+ "zstd",
+]
+
+[[package]]
+name = "agent-tui-foreign-sessions"
+version = "0.1.0"
+dependencies = [
+ "agent-tui-sqlite-journal",
+ "chrono",
+ "dirs 6.0.0",
+ "dunce",
+ "filetime",
+ "git2",
+ "libc",
+ "md5",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+ "uuid",
  "zstd",
 ]
 
@@ -526,6 +610,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "agent-tui-fuzzy-file-search"
+version = "0.1.0"
+dependencies = [
+ "agent-tui-tty-utils",
+ "ignore",
+ "libc",
+ "nucleo",
+ "serde",
+ "tempfile",
+ "tracing",
+]
+
+[[package]]
 name = "agent-tui-gix-status"
 version = "0.1.0"
 dependencies = [
@@ -545,10 +642,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "agent-tui-home"
+version = "0.1.0"
+dependencies = [
+ "dirs 5.0.1",
+ "dunce",
+ "pretty_assertions",
+ "tempfile",
+ "tracing",
+]
+
+[[package]]
 name = "agent-tui-hooks"
 version = "0.1.0"
 dependencies = [
  "agent-tui-config",
+ "agent-tui-extra-ca",
  "agent-tui-tools",
  "fastrand",
  "regex",
@@ -556,6 +665,7 @@ dependencies = [
  "serde",
  "serde_json",
  "shellexpand",
+ "strum 0.27.2",
  "tempfile",
  "thiserror 2.0.18",
  "tokio",
@@ -582,8 +692,10 @@ dependencies = [
  "agent-tui-telemetry",
  "agent-tui-version",
  "agent-tui-workspace",
+ "rcgen",
  "reqwest 0.12.24",
  "reqwest-middleware 0.4.2",
+ "rustls",
  "serde_json",
  "tracing",
 ]
@@ -664,7 +776,7 @@ dependencies = [
  "agent-tui-computer-hub-sdk",
  "agent-tui-config",
  "agent-tui-extra-ca",
- "agent-tui-file-utils",
+ "agent-tui-session-events",
  "agent-tui-telemetry",
  "agent-tui-tool-protocol",
  "agent-tui-tool-runtime",
@@ -703,7 +815,7 @@ dependencies = [
  "agent-tui-config-types",
  "agent-tui-http",
  "agent-tui-sqlite-journal",
- "agent-tui-telemetry",
+ "agent-tui-token-estimation",
  "agent-tui-tools",
  "agent-tui-version",
  "anyhow",
@@ -768,23 +880,27 @@ dependencies = [
 
 [[package]]
 name = "agent-tui-pager"
-version = "1.0.1"
+version = "1.0.8"
 dependencies = [
  "agent-client-protocol",
  "agent-tui-acp-lib",
+ "agent-tui-active-sessions",
  "agent-tui-agent",
  "agent-tui-announcements",
  "agent-tui-claude-runtime",
  "agent-tui-codex-runtime",
  "agent-tui-config",
  "agent-tui-crash-handler",
+ "agent-tui-extra-ca",
  "agent-tui-fast-worktree",
  "agent-tui-file-utils",
+ "agent-tui-foreign-sessions",
  "agent-tui-hermes-runtime",
  "agent-tui-hooks-plugins-types",
  "agent-tui-lazar-runtime",
  "agent-tui-markdown",
  "agent-tui-mermaid",
+ "agent-tui-pager-diff",
  "agent-tui-pager-pty-harness",
  "agent-tui-pager-render",
  "agent-tui-plugin-marketplace",
@@ -793,6 +909,7 @@ dependencies = [
  "agent-tui-ratatui-textarea",
  "agent-tui-sandbox",
  "agent-tui-shell",
+ "agent-tui-status-line",
  "agent-tui-telemetry",
  "agent-tui-test-support",
  "agent-tui-token-estimation",
@@ -832,7 +949,6 @@ dependencies = [
  "rand 0.9.2",
  "ratatui",
  "regex",
- "rustls",
  "serde",
  "serde_json",
  "serial_test",
@@ -862,10 +978,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "agent-tui-pager-diff"
+version = "0.1.0"
+dependencies = [
+ "agent-client-protocol",
+ "agent-tui-tools",
+ "serde_json",
+ "similar",
+ "tracing",
+]
+
+[[package]]
 name = "agent-tui-pager-minimal"
 version = "0.1.0"
 dependencies = [
  "agent-tui-pager",
+ "agent-tui-pager-diff",
  "agent-tui-ratatui-inline",
  "agent-tui-shell",
  "agent-tui-token-estimation",
@@ -947,6 +1075,8 @@ dependencies = [
  "toml_edit 0.22.27",
  "tracing",
  "tui-scrollbar",
+ "unicode-bidi",
+ "unicode-bidi-mirroring",
  "unicode-segmentation",
  "unicode-width 0.2.0",
  "url",
@@ -1121,12 +1251,46 @@ dependencies = [
 ]
 
 [[package]]
+name = "agent-tui-session-events"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
+ "strum 0.27.2",
+ "tempfile",
+ "tracing",
+]
+
+[[package]]
+name = "agent-tui-session-search"
+version = "0.1.0"
+dependencies = [
+ "agent-tui-config",
+ "agent-tui-sqlite-journal",
+ "agent-tui-telemetry",
+ "async-trait",
+ "blake3",
+ "chrono",
+ "fs2",
+ "parking_lot",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "agent-tui-shared"
 version = "0.0.0"
 dependencies = [
  "agent-client-protocol",
  "agent-tui-config-types",
  "agent-tui-models",
+ "agent-tui-status-line",
  "agent-tui-tools",
  "agent-tui-tty-utils",
  "anyhow",
@@ -1152,7 +1316,7 @@ dependencies = [
 
 [[package]]
 name = "agent-tui-shell"
-version = "1.0.1"
+version = "1.0.8"
 dependencies = [
  "agent-client-protocol",
  "agent-tui-acp-lib",
@@ -1160,15 +1324,18 @@ dependencies = [
  "agent-tui-agent-lifecycle",
  "agent-tui-announcements",
  "agent-tui-auth",
+ "agent-tui-bundle",
  "agent-tui-chat-state",
  "agent-tui-codebase-graph",
  "agent-tui-compaction",
+ "agent-tui-compaction-transcript",
  "agent-tui-computer-hub-sdk",
  "agent-tui-config",
  "agent-tui-config-types",
  "agent-tui-extra-ca",
  "agent-tui-fast-worktree",
  "agent-tui-file-utils",
+ "agent-tui-foreign-sessions",
  "agent-tui-fsnotify",
  "agent-tui-hooks",
  "agent-tui-hooks-plugins-types",
@@ -1184,10 +1351,12 @@ dependencies = [
  "agent-tui-sampler",
  "agent-tui-sampling-types",
  "agent-tui-sandbox",
+ "agent-tui-session-events",
+ "agent-tui-session-search",
  "agent-tui-shared",
  "agent-tui-shell-base",
  "agent-tui-shell-session-support",
- "agent-tui-sqlite-journal",
+ "agent-tui-status-line",
  "agent-tui-subagent-resolution",
  "agent-tui-system-power",
  "agent-tui-telemetry",
@@ -1239,6 +1408,7 @@ dependencies = [
  "jsonwebtoken",
  "kanal",
  "libc",
+ "loom",
  "moka",
  "nix 0.30.1",
  "notify",
@@ -1257,9 +1427,7 @@ dependencies = [
  "reqwest-middleware 0.4.2",
  "ring",
  "rsa",
- "rusqlite",
  "rustls",
- "rustls-native-certs",
  "semver",
  "serde",
  "serde_ignored",
@@ -1302,6 +1470,7 @@ version = "0.1.0"
 dependencies = [
  "agent-tui-config",
  "agent-tui-env",
+ "agent-tui-extra-ca",
  "agent-tui-shared",
  "agent-tui-tty-utils",
  "agent-tui-version",
@@ -1349,6 +1518,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "agent-tui-status-line"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "strum 0.27.2",
+ "toml",
+]
+
+[[package]]
 name = "agent-tui-subagent-resolution"
 version = "0.1.0"
 dependencies = [
@@ -1386,10 +1565,14 @@ dependencies = [
  "agent-tui-mixpanel",
  "agent-tui-sampler",
  "agent-tui-secrets",
+ "agent-tui-session-events",
  "agent-tui-token-estimation",
+ "agent-tui-tty-utils",
+ "agent-tui-version",
  "anyhow",
  "async-trait",
  "axum",
+ "axum-server",
  "base64",
  "bytes",
  "chrono",
@@ -1657,6 +1840,7 @@ dependencies = [
 name = "agent-tui-update"
 version = "0.1.220-alpha.4"
 dependencies = [
+ "agent-tui-extra-ca",
  "agent-tui-shell",
  "agent-tui-telemetry",
  "agent-tui-tools",
@@ -1691,11 +1875,11 @@ dependencies = [
 name = "agent-tui-voice"
 version = "0.1.0"
 dependencies = [
+ "agent-tui-extra-ca",
  "agent-tui-tty-utils",
  "anyhow",
  "cpal",
  "futures-util",
- "rustls",
  "serde",
  "serde_json",
  "thiserror 2.0.18",
@@ -1736,16 +1920,19 @@ dependencies = [
  "agent-tui-computer-hub-sdk",
  "agent-tui-config",
  "agent-tui-config-types",
+ "agent-tui-diag-server",
  "agent-tui-env",
+ "agent-tui-extra-ca",
  "agent-tui-fast-worktree",
  "agent-tui-file-utils",
  "agent-tui-fsnotify",
+ "agent-tui-fuzzy-file-search",
  "agent-tui-hooks",
  "agent-tui-hunk-tracker",
  "agent-tui-mcp",
  "agent-tui-paths",
  "agent-tui-sandbox",
- "agent-tui-sqlite-journal",
+ "agent-tui-session-events",
  "agent-tui-telemetry",
  "agent-tui-test-utils",
  "agent-tui-tool-protocol",
@@ -1757,12 +1944,12 @@ dependencies = [
  "agent-tui-tty-utils",
  "agent-tui-version",
  "agent-tui-workspace-client",
+ "agent-tui-workspace-daemon",
  "agent-tui-workspace-types",
  "anyhow",
  "arc-swap",
  "async-stream",
  "async-trait",
- "axum",
  "base64",
  "bstr",
  "chrono",
@@ -1771,7 +1958,6 @@ dependencies = [
  "dirs 6.0.0",
  "dunce",
  "fastrace",
- "filetime",
  "flate2",
  "fs2",
  "futures",
@@ -1783,17 +1969,13 @@ dependencies = [
  "indexmap",
  "infer 0.19.0",
  "libc",
- "md5",
  "nix 0.30.1",
  "nohash-hasher",
- "nucleo",
  "parking_lot",
  "prometheus",
  "regex",
  "reqwest 0.12.24",
- "rusqlite",
  "rustc-hash 2.1.1",
- "rustls",
  "serde",
  "serde_json",
  "sha1",
@@ -1815,7 +1997,6 @@ dependencies = [
  "urlencoding",
  "uuid",
  "wait-timeout",
- "windows 0.61.3",
  "zip",
  "zstd",
 ]
@@ -1836,6 +2017,25 @@ dependencies = [
  "thiserror 2.0.18",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "agent-tui-workspace-daemon"
+version = "0.1.0"
+dependencies = [
+ "agent-tui-computer-hub-sdk",
+ "agent-tui-tty-utils",
+ "clap",
+ "fs2",
+ "libc",
+ "prometheus",
+ "reqwest 0.12.24",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "windows 0.61.3",
 ]
 
 [[package]]
@@ -2958,6 +3158,28 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.117",
+]
+
+[[package]]
+name = "axum-server"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b1df331683d982a0b9492b38127151e6453639cd34926eb9c07d4cd8c6d22bfc"
+dependencies = [
+ "arc-swap",
+ "bytes",
+ "either",
+ "fs-err",
+ "http 1.4.0",
+ "http-body 1.0.1",
+ "hyper",
+ "hyper-util",
+ "pin-project-lite",
+ "rustls",
+ "rustls-pki-types",
+ "tokio",
+ "tokio-rustls",
+ "tower-service",
 ]
 
 [[package]]
@@ -5330,6 +5552,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "fs-err"
+version = "3.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b91aa448ca50d7e79433bdf3ee8d99215430d2ec02ade5aefab2a073a1822e8a"
+dependencies = [
+ "autocfg",
+ "tokio",
+]
+
+[[package]]
 name = "fs2"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5557,6 +5789,21 @@ dependencies = [
  "tokio",
  "tracing",
  "url",
+]
+
+[[package]]
+name = "generator"
+version = "0.8.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b3b854b0e584ead1a33f18b2fcad7cf7be18b3875c78816b753639aa501513ae"
+dependencies = [
+ "cc",
+ "cfg-if",
+ "libc",
+ "log",
+ "rustversion",
+ "windows-link 0.2.1",
+ "windows-result 0.4.1",
 ]
 
 [[package]]
@@ -7802,6 +8049,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "953f07c43838f8e6f9758cab68bf5bed85465e7587ebe0b823f1bcd81978ad3a"
 dependencies = [
  "value-bag",
+]
+
+[[package]]
+name = "loom"
+version = "0.7.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "419e0dc8046cb947daa77eb95ae174acfbddb7673b4151f56d1eed8e93fbfaca"
+dependencies = [
+ "cfg-if",
+ "generator",
+ "scoped-tls",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -10961,6 +11221,12 @@ dependencies = [
  "serde_derive_internals",
  "syn 2.0.117",
 ]
+
+[[package]]
+name = "scoped-tls"
+version = "1.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e1cf6437eb19a8f4a6cc0f7dca544973b0b78843adbfeb3683d1a94a0024a294"
 
 [[package]]
 name = "scopeguard"

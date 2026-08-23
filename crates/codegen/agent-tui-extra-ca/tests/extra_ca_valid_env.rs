@@ -35,7 +35,6 @@ hJAE3EOL2ZddrMPF64QeU9UhvCm0Ch+Ceqa1ZWE0MygccggX5s2yQwtXO2ovJdjH\n\
 
     assert_eq!(agent_tui_extra_ca::extra_root_ders().len(), 1);
 
-    agent_tui_extra_ca::with_extra_root_certificates(reqwest::Client::builder())
-        .build()
+    agent_tui_extra_ca::build_reqwest_client(|builder| builder)
         .expect("client with env-loaded root builds");
 }

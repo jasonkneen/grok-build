@@ -7,6 +7,11 @@ use crate::types::output::{MCPOutput, ToolOutput};
 use crate::types::tool::{ToolKind, ToolNamespace};
 use crate::util::mcp_truncate::{McpTruncateContext, truncate_tool_output};
 
+/// Wire name of the MCP dispatch tool. UIs special-case it: while its
+/// arguments stream, the target tool's name is still inside them, so the
+/// raw name is all a renderer has.
+pub const USE_TOOL_NAME: &str = "use_tool";
+
 /// Input for the `use_tool` meta-dispatch tool.
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 pub struct UseToolInput {
@@ -291,7 +296,7 @@ impl agent_tui_tool_runtime::Tool for UseTool {
     type Output = ToolOutput;
 
     fn id(&self) -> agent_tui_tool_protocol::ToolId {
-        agent_tui_tool_protocol::ToolId::new("use_tool").expect("valid tool id")
+        agent_tui_tool_protocol::ToolId::new(USE_TOOL_NAME).expect("valid tool id")
     }
 
     fn description(
@@ -299,7 +304,7 @@ impl agent_tui_tool_runtime::Tool for UseTool {
         _ctx: &::agent_tui_tool_runtime::ListToolsContext,
     ) -> agent_tui_tool_types::ToolDescription {
         agent_tui_tool_types::ToolDescription::new(
-            "use_tool",
+            USE_TOOL_NAME,
             crate::types::tool_metadata::ToolMetadata::sanitized_description_template(self),
         )
     }

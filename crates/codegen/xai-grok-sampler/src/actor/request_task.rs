@@ -18,13 +18,14 @@ use tokio_util::sync::CancellationToken;
 use tracing::Instrument;
 
 use xai_grok_sampling_types::{
-    ConversationRequest, ConversationResponse, EmptyResponseContext, SamplingError, SentCredential,
-    error::Result as SamplingResult,
+    ApiErrorCode, ConversationRequest, ConversationResponse, EmptyResponseContext, SamplingError,
+    SentCredential, error::Result as SamplingResult,
 };
 
 use crate::client::{ApiBackend, SamplingClient};
 use crate::config::{RetryPolicy, SamplerConfig};
-use crate::events::{SamplingErrorInfo, SamplingErrorKind, SamplingEvent};
+use crate::doom_loop_recovery::{FailedResponseCapture, append_recovery_context};
+use crate::events::{SamplingErrorInfo, SamplingErrorKind, SamplingEvent, StripReason};
 use crate::metrics::InferenceLatencyStats;
 use crate::retry::{
     self as retry_mod, RetryDecision, classify_error, clone_error, resolve_max_retries,
@@ -65,7 +66,10 @@ enum AttemptOutcome {
     /// captured (e.g. the failure was synthesised inside the L2
     /// transform), `error` was reconstructed from the
     /// [`SamplingErrorInfo`].
-    Failed { error: SamplingError },
+    Failed {
+        error: SamplingError,
+        recovery_items: Vec<xai_grok_sampling_types::ConversationItem>,
+    },
     /// `cancel_token` fired mid-attempt. The retry loop bails out
     /// without further attempts.
     Cancelled,
@@ -126,9 +130,7 @@ pub(crate) async fn run_request_task(
     let mut retry_count: u32 = 0;
     // Doom-loop recovery keeps its own resample budget, independent of the
     // transport/empty budget above.
-    let doom_policy = (max_retries > 0)
-        .then_some(config.doom_loop_recovery)
-        .flatten();
+    let doom_policy = config.doom_loop_recovery;
     let doom_max_retries = doom_policy.map_or(0, |p| p.max_retries);
     let mut doom_retry_count: u32 = 0;
     let output_observed = Arc::new(AtomicBool::new(false));
@@ -231,11 +233,18 @@ pub(crate) async fn run_request_task(
                     return request_id;
                 }
             }
-            AttemptOutcome::Failed { error } => {
+            AttemptOutcome::Failed {
+                error,
+                recovery_items,
+            } => {
                 // Doom-loop resamples run on their own budget and never
                 // consult the transport classifier, so no classifier change
                 // can silently debit the transport budget for a doom failure.
                 if let SamplingError::DoomLoopDetected { .. } = &error {
+                    // Callers that opted into `retry_only_before_output`
+                    // cannot retract text already handed to them, so a
+                    // resample there would leave the poisoned prefix in the
+                    // accepted output. Fail the request instead.
                     if retry_policy.retry_only_before_output
                         && output_observed.load(Ordering::Relaxed)
                     {
@@ -245,13 +254,14 @@ pub(crate) async fn run_request_task(
                     }
                     let backoff = retry_mod::doom_loop_backoff(doom_retry_count + 1);
                     doom_retry_count += 1;
+                    append_recovery_context(&mut request, recovery_items);
                     tracing::warn!(
                         target: crate::sampling_log::TARGET,
                         reason = %error,
                         attempt = doom_retry_count,
                         max_retries = doom_max_retries,
-                        outcome = "resampled",
-                        "doom-loop recovery: discarding the poisoned attempt and resampling"
+                        outcome = "resampled_with_reminder",
+                        "doom-loop recovery: retaining the failed response and retrying with guidance"
                     );
                     emit_retrying(
                         &event_tx,
@@ -340,13 +350,28 @@ async fn apply_retry_decision(
     // Connection-reset / broken-pipe on body upload often means nginx
     // rejected an oversized payload before responding 413. Strip
     // images proactively before any retry of those errors so we don't
-    // burn budget re-uploading the same large body.
-    if err.is_likely_body_rejected() {
-        let stripped = request.strip_images();
-        if stripped > 0 {
+    // burn budget re-uploading the same large body. Gated on the decision
+    // actually retrying: a Fatal (budget exhausted) must not mutate the
+    // request or tell the user images were "left out of the retry".
+    let will_retry = matches!(
+        decision,
+        RetryDecision::Retry { .. }
+            | RetryDecision::RetryWithBackoff { .. }
+            | RetryDecision::RetryWithClientRebuild { .. }
+    );
+    if will_retry && err.is_likely_body_rejected() {
+        let stripped_urls = request.strip_images();
+        if !stripped_urls.is_empty() {
             tracing::warn!(
-                stripped,
-                "stripped {stripped} image(s) before retry (likely nginx 413 via connection reset)"
+                stripped = stripped_urls.len(),
+                "stripped {} image(s) before retry (likely nginx 413 via connection reset)",
+                stripped_urls.len()
+            );
+            emit_images_stripped(
+                event_tx,
+                request_id,
+                stripped_urls,
+                StripReason::PayloadHeuristic,
             );
         }
     }
@@ -373,18 +398,46 @@ async fn apply_retry_decision(
             }
         }
         RetryDecision::RetryWithImageStrip => {
-            let stripped = request.strip_images();
-            if stripped == 0 {
+            let stripped_urls = request.strip_images();
+            if stripped_urls.is_empty() {
                 // Nothing left to strip; upgrade to fatal.
                 emit_failed(event_tx, request_id, err);
                 send_completion(completion_tx, Err(clone_error(err)));
                 return false;
             }
+            // Only the deterministic signal (a 400 stamped with the
+            // invalid-image code) is a server rejection. Everything else
+            // that reaches this arm (413 body-size verdicts, proxy-wrapped
+            // 500s, the legacy phrase match, coded mid-stream errors) is a
+            // heuristic that must stay request-local.
+            // Exhaustive: a new error variant must choose its strip label
+            // here instead of silently landing on the heuristic branch.
+            let reason = match err {
+                SamplingError::Api {
+                    status,
+                    error_code: Some(ApiErrorCode::InvalidImage),
+                    ..
+                } if status.as_u16() == 400 => StripReason::ServerRejected,
+                SamplingError::Api { .. }
+                | SamplingError::StreamError { .. }
+                | SamplingError::Auth { .. }
+                | SamplingError::InvalidConfiguration(_)
+                | SamplingError::Http(_)
+                | SamplingError::Serialization(_)
+                | SamplingError::EventStreamError(_)
+                | SamplingError::IdleTimeout { .. }
+                | SamplingError::EmptyResponse { .. }
+                | SamplingError::MaxTokensTruncation
+                | SamplingError::DoomLoopDetected { .. } => StripReason::PayloadHeuristic,
+            };
             tracing::warn!(
-                stripped,
+                stripped = stripped_urls.len(),
+                reason = reason.as_str(),
                 error = %err,
-                "stripped {stripped} image(s) after server rejection; retrying without them"
+                "stripped {} image(s) after an image-related error; retrying without them",
+                stripped_urls.len()
             );
+            emit_images_stripped(event_tx, request_id, stripped_urls, reason);
             *retry_count += 1;
             emit_retrying(event_tx, request_id, *retry_count, max_retries, err);
             true
@@ -500,6 +553,7 @@ async fn run_one_attempt(
                 cancel_token,
                 captured,
                 None,
+                FailedResponseCapture::default(),
                 output_observed,
             )
             .await
@@ -516,6 +570,13 @@ async fn run_one_attempt(
                 collector.disarm_abort();
             }
             let (teed, captured) = tee_errors(raw);
+            // Only an armed attempt can replay its failed turn, so only an
+            // armed attempt pays for buffering it.
+            let failed_response = if doom_check.is_some() {
+                FailedResponseCapture::armed()
+            } else {
+                FailedResponseCapture::default()
+            };
             let l2 = stream_responses_tracked(
                 teed,
                 metadata,
@@ -523,6 +584,7 @@ async fn run_one_attempt(
                 idle_timeout,
                 doom_loop,
                 Arc::clone(&output_observed),
+                failed_response.clone(),
             );
             drive_l2(
                 l2,
@@ -531,6 +593,7 @@ async fn run_one_attempt(
                 cancel_token,
                 captured,
                 doom_check,
+                failed_response,
                 output_observed,
             )
             .await
@@ -549,6 +612,7 @@ async fn run_one_attempt(
                 cancel_token,
                 captured,
                 None,
+                FailedResponseCapture::default(),
                 output_observed,
             )
             .await
@@ -599,6 +663,7 @@ async fn drive_l2(
     cancel_token: &CancellationToken,
     captured: ErrorCell,
     doom_check: Option<xai_grok_sampling_types::DoomLoopRecoveryPolicy>,
+    failed_response: FailedResponseCapture,
     output_observed: Arc<AtomicBool>,
 ) -> AttemptOutcome {
     let mut l2 = pin!(l2);
@@ -621,12 +686,14 @@ async fn drive_l2(
                                     triggers,
                                     aborted_at_chunk: None,
                                 },
+                                recovery_items: failed_response.take_items(),
                             };
                         }
                     }
                     if response.stop_reason == Some(xai_grok_sampling_types::StopReason::Length) {
                         return AttemptOutcome::Failed {
                             error: SamplingError::MaxTokensTruncation,
+                            recovery_items: Vec::new(),
                         };
                     }
                     // A content-filtered turn (Anthropic refusal, OpenAI
@@ -646,7 +713,15 @@ async fn drive_l2(
                         .ok()
                         .and_then(|mut g| g.take());
                     let error = raw.unwrap_or_else(|| synthesize_from_info(&info));
-                    return AttemptOutcome::Failed { error };
+                    let recovery_items = if matches!(error, SamplingError::DoomLoopDetected { .. }) {
+                        failed_response.take_items()
+                    } else {
+                        Vec::new()
+                    };
+                    return AttemptOutcome::Failed {
+                        error,
+                        recovery_items,
+                    };
                 }
                 Some(other) => {
                     if matches!(
@@ -670,6 +745,7 @@ async fn drive_l2(
                         error: SamplingError::EventStreamError(
                             "stream dropped without terminal event".to_string(),
                         ),
+                        recovery_items: Vec::new(),
                     };
                 }
             }
@@ -814,6 +890,19 @@ fn emit_retrying(
         reason: err.to_string(),
         doom_loop_triggers: info.doom_loop_triggers,
         doom_loop_aborted_at_chunk: info.doom_loop_aborted_at_chunk,
+    });
+}
+
+fn emit_images_stripped(
+    event_tx: &mpsc::UnboundedSender<SamplingEvent>,
+    request_id: &RequestId,
+    stripped_urls: Vec<std::sync::Arc<str>>,
+    reason: StripReason,
+) {
+    let _ = event_tx.send(SamplingEvent::ImagesStripped {
+        request_id: request_id.clone(),
+        stripped_urls,
+        reason,
     });
 }
 

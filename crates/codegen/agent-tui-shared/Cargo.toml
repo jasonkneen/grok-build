@@ -21,6 +21,7 @@ tracing = { workspace = true }
 urlencoding = { workspace = true }
 agent-tui-config-types = { workspace = true }
 agent-tui-models = { workspace = true }
+agent-tui-status-line = { workspace = true }
 agent-tui-tools = { workspace = true }
 agent-tui-tty-utils = { workspace = true }
 

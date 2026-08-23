@@ -33,6 +33,9 @@ pub use config::{
     ForceLoginTeam, GrokComConfig, OAuth2ProviderConfig, OidcAuthConfig, PreferredAuthMethod,
     XAI_OAUTH2_ISSUER, is_xai_oauth2_issuer, agent_tui_oauth2_issuer,
 };
+pub(crate) use config::{
+    force_login_team_from_env, force_login_team_from_requirements, resolve_force_login_team,
+};
 pub(crate) use external_auth::{parse_output, refresh_with_command};
 pub(crate) use flow::{
     AuthChannels, mint_session_noninteractive, run_auth_flow, run_auth_flow_with_stderr_bridge,
@@ -46,6 +49,8 @@ pub use flow::{
 pub use jwt::{is_jwt_expired_or_near, parse_jwt_expiration};
 mod meta;
 pub mod local_cli;
+// Fork: local CLI credential detection (Claude Code login, not OAuth)
+pub use local_cli::{detect_preferred_claude, DetectedCredential, LocalCliId};
 pub use error::{AuthError, RefreshTokenError, RefreshTokenFailedReason};
 pub use manager::{AuthManager, shared_api_key_provider};
 pub(crate) use manager::{AuthRemedy, SilentRefresh};
@@ -53,9 +58,4 @@ pub use meta::{AuthMeta, GateInfo};
 pub use model::{AuthMode, GrokAuth, lookup_auth};
 pub(crate) use model::{TOKEN_TTL, UserInfo, default_coding_data_retention_opt_out, is_expired, token_suffix};
 pub(crate) use refresh::DiagnosticUploader;
-pub use storage::{
-    clear_api_key, read_api_key, read_auth_json, read_token_by_scope, store_api_key,
-};
-
-// Fork: local CLI credential detection (Claude Code login, not OAuth)
-pub use local_cli::{detect_preferred_claude, DetectedCredential, LocalCliId};
+pub use storage::{clear_api_key, read_api_key, read_auth_json, store_api_key};
