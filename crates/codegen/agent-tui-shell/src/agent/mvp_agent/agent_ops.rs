@@ -1998,6 +1998,14 @@ impl MvpAgent {
         let requested_str = requested.0.as_ref();
         let models = self.models_manager.models();
         let Some(catalog_key) = resolve_catalog_key(&models, requested) else {
+            if let Some(entry) = crate::agent::http_catalog::model_entry_for_catalog_id(requested_str)
+            {
+                tracing::debug!(
+                    requested = %requested_str,
+                    "resolve_model_id: synthesized HTTP provider model"
+                );
+                return Ok(entry);
+            }
             tracing::debug!(
                 requested = %requested_str,
                 model_count = models.len(),

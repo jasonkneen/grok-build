@@ -28,7 +28,7 @@ impl SlashCommand for RuntimeCommand {
         if crate::product_profile::lock_runtime() {
             "Show runtime addon (locked by product profile)"
         } else {
-            "Switch runtime addon (Grok / Codex / Claude / Lazar / Hermes)"
+            "Switch runtime addon (harness or API-key provider)"
         }
     }
 
@@ -36,7 +36,7 @@ impl SlashCommand for RuntimeCommand {
         if crate::product_profile::lock_runtime() {
             "/runtime"
         } else {
-            "/runtime [grok|codex|claude|lazar|hermes]"
+            "/runtime [grok|codex|claude|lazar|hermes|openai|anthropic|openrouter|vercel|…]"
         }
     }
 
@@ -52,7 +52,7 @@ impl SlashCommand for RuntimeCommand {
         if crate::product_profile::lock_runtime() {
             None
         } else {
-            Some("[grok|codex|claude|lazar|hermes]")
+            Some("[grok|codex|claude|lazar|hermes|openai|…]")
         }
     }
 
@@ -171,6 +171,22 @@ impl SlashCommand for RuntimeCommand {
                 }
             }
             RuntimeBackend::Grok => {}
+            other if other.is_http_sampler() => {
+                let (ready, detail) = {
+                    let list = runtime_backend::status_list();
+                    list.into_iter()
+                        .find(|s| s.backend == other)
+                        .map(|s| (s.ready, s.detail))
+                        .unwrap_or((false, "unknown".into()))
+                };
+                if !ready {
+                    return CommandResult::Error(format!(
+                        "{} not ready ({detail})",
+                        other.display_name()
+                    ));
+                }
+            }
+            _ => {}
         }
 
         CommandResult::Action(Action::SetRuntime(backend))

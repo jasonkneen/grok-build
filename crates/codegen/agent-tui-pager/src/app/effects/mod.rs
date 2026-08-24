@@ -183,6 +183,13 @@ pub(crate) fn execute(
                 TaskResult::HermesModelsLoaded { result }
             });
         }
+        Effect::RefreshHttpModels => {
+            let runtime = crate::runtime_backend::active();
+            tasks.spawn(async move {
+                let result = crate::runtime_backend::refresh_http_models(runtime).await;
+                TaskResult::HttpModelsLoaded { runtime, result }
+            });
+        }
         Effect::ScheduleClearAuthCopyFeedback { generation } => {
             tasks
                 .spawn(async move {
@@ -1203,7 +1210,7 @@ pub(crate) fn execute(
             skill_token_ranges,
         } => {
             let runtime = crate::runtime_backend::active();
-            if runtime != crate::runtime_backend::RuntimeBackend::Grok {
+            if runtime.is_external_harness() {
                 let permission_mode = external_permission_mode(session_flags);
                 let fallback_cwd = cwd.to_string_lossy().into_owned();
                 tasks.spawn(async move {
@@ -1337,7 +1344,7 @@ pub(crate) fn execute(
         | Effect::SendPromptNow { agent_id, session_id, blocks, prompt_id } => {
             let send_now = effect_is_send_now;
             let runtime = crate::runtime_backend::active();
-            if runtime != crate::runtime_backend::RuntimeBackend::Grok {
+            if runtime.is_external_harness() {
                 let permission_mode = external_permission_mode(session_flags);
                 let fallback_cwd = cwd.to_string_lossy().into_owned();
                 // Flatten text blocks; image/other content not yet supported on
@@ -1546,7 +1553,7 @@ pub(crate) fn execute(
             rewind_prompt_id,
         } => {
             let runtime = crate::runtime_backend::active();
-            if runtime != crate::runtime_backend::RuntimeBackend::Grok {
+            if runtime.is_external_harness() {
                 let sticky_key = session_id.0.to_string();
                 tasks.spawn(async move {
                     let cancelled =

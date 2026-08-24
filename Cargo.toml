@@ -32,6 +32,7 @@ members = [
     "crates/codegen/agent-tui-home",
     "crates/codegen/agent-tui-lazar-runtime",
     "crates/codegen/agent-tui-hermes-runtime",
+    "crates/codegen/agent-tui-http-providers",
     "crates/codegen/agent-tui-config",
     "crates/codegen/agent-tui-config-types",
     "crates/codegen/agent-tui-env",
@@ -344,6 +345,7 @@ agent-tui-codex-runtime = { path = "crates/codegen/agent-tui-codex-runtime" }
 agent-tui-claude-runtime = { path = "crates/codegen/agent-tui-claude-runtime" }
 agent-tui-lazar-runtime = { path = "crates/codegen/agent-tui-lazar-runtime" }
 agent-tui-hermes-runtime = { path = "crates/codegen/agent-tui-hermes-runtime" }
+agent-tui-http-providers = { path = "crates/codegen/agent-tui-http-providers" }
 agent-tui-shell = { path = "crates/codegen/agent-tui-shell" }
 agent-tui-shell-base = { path = "crates/codegen/agent-tui-shell-base" }
 agent-tui-shell-session-support = { path = "crates/codegen/agent-tui-shell-session-support" }

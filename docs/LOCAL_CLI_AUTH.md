@@ -17,6 +17,12 @@ or raw chat HTTP when a local, already-authenticated harness exists.
 | `/runtime claude` | Route turns through Claude Code CLI harness (`claude -p`) |
 | `/runtime lazar` | Route turns through the local **lazar kernel** (`lazar -p` stream-json) |
 | `/runtime hermes` | Route turns through **Hermes** Agent (`hermes chat -q -Q`) |
+| `/runtime openai` | Built-in agent via OpenAI API (`OPENAI_API_KEY`) |
+| `/runtime anthropic` | Built-in agent via Anthropic Messages (`ANTHROPIC_API_KEY`) |
+| `/runtime openrouter` | Built-in agent via OpenRouter (`OPENROUTER_API_KEY`) |
+| `/runtime vercel` | Built-in agent via Vercel AI Gateway (`AI_GATEWAY_API_KEY`) |
+| `/runtime xai-api` | Built-in agent via `api.x.ai` (`XAI_API_KEY`) — not grok.com OIDC |
+| `/runtime groq\|together\|fireworks\|deepseek\|mistral\|google\|cerebras\|ollama` | Same HTTP sampler package |
 | `/provider`, `/rt` | Aliases for `/runtime` |
 
 After `/runtime codex|claude|lazar|hermes`, Agent TUI loads that vendor’s model

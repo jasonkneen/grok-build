@@ -40,6 +40,8 @@ pub(crate) fn vendor_catalog_refresh_effects() -> Vec<Effect> {
         RuntimeBackend::Claude => vec![Effect::RefreshClaudeModels],
         RuntimeBackend::Lazar => vec![Effect::RefreshLazarModels],
         RuntimeBackend::Hermes => vec![Effect::RefreshHermesModels],
+        other if other.is_http_sampler() => vec![Effect::RefreshHttpModels],
+        _ => vec![],
     }
 }
 
@@ -1202,8 +1204,8 @@ pub(in crate::app::dispatch) fn handle_session_created(
         // Vendor product skins / pre-selected runtime: load that addon's catalog
         // so the prompt model area is not stuck on Grok ACP defaults.
         effects.extend(vendor_catalog_refresh_effects());
-        // Skip Grok ACP SwitchModel while a vendor runtime owns model selection.
-        if crate::runtime_backend::active() == RuntimeBackend::Grok
+        // Skip ACP SwitchModel while a vendor harness owns model selection.
+        if crate::runtime_backend::active().is_internal_sampler()
             && let Some(switch) = deferred
         {
             effects.push(Effect::SwitchModel {
@@ -1316,7 +1318,7 @@ pub(in crate::app::dispatch) fn handle_worktree_session_created(
             nonce: Default::default(),
         });
         effects.extend(vendor_catalog_refresh_effects());
-        if crate::runtime_backend::active() == RuntimeBackend::Grok
+        if crate::runtime_backend::active().is_internal_sampler()
             && let Some(switch) = deferred
         {
             effects.push(Effect::SwitchModel {

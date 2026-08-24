@@ -49,7 +49,7 @@ cargo build -p agent-tui-bin
 Same inode for every name. No re-link of the pager per product.
 
 ```sh
-./target/debug/agent-tui              # multi: /runtime grok|codex|claude|lazar|hermes
+./target/debug/agent-tui              # multi: /runtime grok|codex|claude|lazar|hermes|openai|…
 ./target/debug/agent-multi            # product=all
 ./target/debug/grok
 ./target/debug/codex                  # needs: codex login
@@ -79,6 +79,7 @@ Lazar product may use `~/.lazar` when that tree exists and home is unset.
 | **claude** | `agent-tui-claude-runtime` | `claude -p` + resume | CLI aliases; Claude Code login |
 | **lazar** | `agent-tui-lazar-runtime` | `lazar -p` stream-json | kernel `LAZAR_MODEL`; `lazar-env.sh` |
 | **hermes** | `agent-tui-hermes-runtime` | `hermes chat -q -Q` + `--resume` | `config.yaml` / `HERMES_MODEL` |
+| **HTTP API-key** | `agent-tui-http-providers` | built-in agent + sampler | env keys (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, `AI_GATEWAY_API_KEY`, …) |
 
 Addons never reimplement vendor OAuth when a local harness already exists.
 Design detail: [LOCAL_CLI_AUTH.md](LOCAL_CLI_AUTH.md).
@@ -109,7 +110,7 @@ id = "all"
 name = "Agent TUI (all providers)"
 default_runtime = "grok"
 lock_runtime = false
-addons = ["grok", "codex", "claude", "lazar", "hermes"]
+addons = ["grok", "codex", "claude", "lazar", "hermes", "openai", "anthropic", "openrouter", "vercel"]
 ```
 
 Named presets (`AGENT_TUI_PRODUCT=…`):  
@@ -144,6 +145,6 @@ Example tomls: `docs/product.*.example.toml`.
 
 ## Evolution
 
-1. **Now:** one linked core + symlink skins + product profiles + five addons (shipped).
+1. **Now:** one linked core + symlink skins + product profiles + harness addons + HTTP API-key providers (shipped).
 2. **Next:** `dyn` addon registry so new runtimes register without growing match arms.
 3. **Optional:** release installers create product symlinks next to `agent-tui`.

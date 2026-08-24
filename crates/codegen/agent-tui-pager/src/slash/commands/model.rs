@@ -54,15 +54,21 @@ impl SlashCommand for ModelCommand {
 
     fn suggest_args(&self, ctx: &AppCtx, args_query: &str) -> Option<Vec<ArgItem>> {
         if ctx.models.is_empty() {
-            // Codex selected but catalog not loaded yet — nudge refresh.
-            if crate::runtime_backend::active()
-                == crate::runtime_backend::RuntimeBackend::Codex
-            {
+            let active = crate::runtime_backend::active();
+            if active == crate::runtime_backend::RuntimeBackend::Codex {
                 return Some(vec![ArgItem {
                     display: "(loading Codex models…)".into(),
                     match_text: "refresh".into(),
                     insert_text: String::new(),
                     description: "Run /runtime codex again if this stays empty".into(),
+                }]);
+            }
+            if active.is_http_sampler() {
+                return Some(vec![ArgItem {
+                    display: format!("(loading {} models…)", active.display_name()),
+                    match_text: "refresh".into(),
+                    insert_text: String::new(),
+                    description: format!("Run /runtime {} again if this stays empty", active.as_str()),
                 }]);
             }
             return None;
@@ -78,11 +84,13 @@ impl SlashCommand for ModelCommand {
     fn run(&self, ctx: &mut CommandExecCtx, args: &str) -> CommandResult {
         let trimmed = args.trim();
         if trimmed.is_empty() {
-            if crate::runtime_backend::active()
-                == crate::runtime_backend::RuntimeBackend::Codex
-                && ctx.models.is_empty()
+            let active = crate::runtime_backend::active();
+            if active == crate::runtime_backend::RuntimeBackend::Codex && ctx.models.is_empty()
             {
                 return CommandResult::Action(Action::RefreshCodexModels);
+            }
+            if active.is_http_sampler() && ctx.models.is_empty() {
+                return CommandResult::Action(Action::RefreshHttpModels);
             }
             return CommandResult::Error("Usage: /model <name> [effort]".into());
         }

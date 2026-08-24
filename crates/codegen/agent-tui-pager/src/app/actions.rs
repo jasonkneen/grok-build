@@ -143,7 +143,7 @@ pub enum Action {
         parent_cwd: Option<std::path::PathBuf>,
         new_session_id: Option<String>,
     },
-    /// Switch the agent runtime harness (`/runtime grok|codex|claude|lazar|hermes`).
+    /// Switch the agent runtime (`/runtime grok|codex|openai|…`).
     SetRuntime(crate::runtime_backend::RuntimeBackend),
     /// Refresh Codex `model/list` into the session catalog (after `/runtime codex`).
     RefreshCodexModels,
@@ -153,6 +153,8 @@ pub enum Action {
     RefreshLazarModels,
     /// Load the Hermes config default model into the session catalog (after `/runtime hermes`).
     RefreshHermesModels,
+    /// Load HTTP API-key provider models (after `/runtime openai|anthropic|…`).
+    RefreshHttpModels,
     /// Send the current prompt text to the agent.
     SendPrompt(String),
     /// Submit a clicked follow-up suggestion chip as a LITERAL model prompt.
@@ -1485,6 +1487,8 @@ pub enum Effect {
     RefreshLazarModels,
     /// Refresh Hermes model catalog (config default).
     RefreshHermesModels,
+    /// Refresh HTTP API-key provider catalog.
+    RefreshHttpModels,
     /// Create a git worktree and then create or load an ACP session in it.
     /// When `load_session_id` is `Some`, loads that session in the new worktree
     /// instead of creating a fresh one (`--resume` + `--worktree` combination).
@@ -2987,6 +2991,11 @@ pub enum TaskResult {
     },
     /// Hermes model catalog ready — apply to `/model` list.
     HermesModelsLoaded {
+        result: Result<crate::acp::model_state::ModelState, String>,
+    },
+    /// HTTP API-key provider catalog ready — apply to `/model` list.
+    HttpModelsLoaded {
+        runtime: crate::runtime_backend::RuntimeBackend,
         result: Result<crate::acp::model_state::ModelState, String>,
     },
     /// Shell acknowledged logout (auth cleared).

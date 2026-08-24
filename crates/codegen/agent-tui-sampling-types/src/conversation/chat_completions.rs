@@ -253,6 +253,7 @@ impl From<ConversationRequest> for ChatCompletionRequest {
     fn from(req: ConversationRequest) -> Self {
         let messages: Vec<ChatRequestMessage> = conversation_to_chat_messages(req.items);
 
+        let gemini = is_gemini_chat_model(req.model.as_deref().unwrap_or(""));
         let tools_is_empty = req.tools.is_empty();
         let tools: Option<Vec<ToolDefinition>> = if tools_is_empty {
             None
@@ -260,7 +261,13 @@ impl From<ConversationRequest> for ChatCompletionRequest {
             Some(
                 req.tools
                     .into_iter()
-                    .map(|t| ToolDefinition::function(t.name, t.description, t.parameters))
+                    .map(|t| {
+                        let mut parameters = t.parameters;
+                        if gemini {
+                            strip_true_additional_properties(&mut parameters);
+                        }
+                        ToolDefinition::function(t.name, t.description, parameters)
+                    })
                     .collect(),
             )
         };
@@ -310,5 +317,32 @@ impl From<ConversationRequest> for ChatCompletionRequest {
             x_grok_user_id: req.x_grok_user_id,
             trace: None,
         }
+    }
+}
+
+fn is_gemini_chat_model(model: &str) -> bool {
+    let m = model.to_ascii_lowercase();
+    m.contains("gemini") || m.contains("gemma")
+}
+
+/// Gemini Chat Completions rejects `additionalProperties: true` on some 3.x
+/// models (`finish_reason=error` with no tool call). Drop the flag; Gemini
+/// still accepts free-form objects without it.
+fn strip_true_additional_properties(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(map) => {
+            if map.get("additionalProperties") == Some(&serde_json::Value::Bool(true)) {
+                map.remove("additionalProperties");
+            }
+            for child in map.values_mut() {
+                strip_true_additional_properties(child);
+            }
+        }
+        serde_json::Value::Array(arr) => {
+            for child in arr {
+                strip_true_additional_properties(child);
+            }
+        }
+        _ => {}
     }
 }

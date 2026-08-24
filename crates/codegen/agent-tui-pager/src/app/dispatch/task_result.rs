@@ -224,13 +224,7 @@ fn handle_vendor_models_loaded(
     runtime: RuntimeBackend,
     result: Result<crate::acp::model_state::ModelState, String>,
 ) -> Vec<Effect> {
-    let vendor = match runtime {
-        RuntimeBackend::Codex => "Codex",
-        RuntimeBackend::Claude => "Claude",
-        RuntimeBackend::Lazar => "Lazar",
-        RuntimeBackend::Hermes => "Hermes",
-        RuntimeBackend::Grok => "Grok",
-    };
+    let vendor = runtime.display_name();
     if let Ok(ref state) = result {
         crate::runtime_backend::store_vendor_catalog(runtime, state.clone());
     }
@@ -239,6 +233,7 @@ fn handle_vendor_models_loaded(
     {
         return vec![];
     }
+    let mut effects = Vec::new();
     match result {
         Ok(state) => {
             // Stash Grok only when the UI still holds a non-overlapping (Grok)
@@ -257,15 +252,39 @@ fn handle_vendor_models_loaded(
             let name = state
                 .current_model_name()
                 .unwrap_or_else(|| "(none)".into());
+            let current_id = state.current.clone();
             app.models = state.clone();
             if let Some(agent) = get_active_agent_mut(app) {
                 agent.session.models = state;
                 // Drop sticky Grok context totals / pick up vendor window meta.
                 agent.sync_context_window_from_model();
                 agent.prompt.refresh_slash(&agent.session.models);
-                agent.scrollback.push_block(RenderBlock::system(format!(
-                    "{vendor} models ready ({count}). Current: {name}. Switch with /model"
-                )));
+                let inference = runtime
+                    .as_http()
+                    .map(|p| {
+                        format!(
+                            "Inference: {} · {name} — not Grok / not xAI.",
+                            p.base_url()
+                        )
+                    })
+                    .unwrap_or_else(|| {
+                        format!("{vendor} models ready ({count}). Current: {name}. Switch with /model")
+                    });
+                agent
+                    .scrollback
+                    .push_block(RenderBlock::system(inference));
+                if runtime.is_http_sampler()
+                    && let (Some(session_id), Some(model_id)) =
+                        (agent.session.session_id.clone(), current_id)
+                {
+                    effects.push(Effect::SwitchModel {
+                        agent_id: agent.session.id,
+                        session_id,
+                        model_id,
+                        effort: None,
+                        prev_model_id: None,
+                    });
+                }
             }
             app.show_toast(&format!("{vendor}: {count} models · {name}"));
         }
@@ -278,7 +297,7 @@ fn handle_vendor_models_loaded(
             }
         }
     }
-    vec![]
+    effects
 }
 
 pub(super) fn unregister_session_effect(session_id: Option<acp::SessionId>) -> Vec<Effect> {
@@ -794,6 +813,9 @@ pub(super) fn dispatch_task_result(result: TaskResult, app: &mut AppView) -> Vec
         }
         TaskResult::HermesModelsLoaded { result } => {
             handle_vendor_models_loaded(app, RuntimeBackend::Hermes, result)
+        }
+        TaskResult::HttpModelsLoaded { runtime, result } => {
+            handle_vendor_models_loaded(app, runtime, result)
         }
         TaskResult::PreferredModelPersisted { result } => {
             if let Err(err) = result

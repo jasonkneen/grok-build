@@ -1706,15 +1706,13 @@ pub(in crate::app::dispatch) fn set_default_model(
     app: &mut AppView,
     new_id: acp::ModelId,
 ) -> Vec<Effect> {
-    // External runtimes: selection is local (runtime.toml), not Grok ACP.
+    // External harnesses: selection is local (runtime.toml), not Grok ACP.
+    // HTTP API-key samplers persist here then fall through to ACP set_model.
     let external = crate::runtime_backend::active();
-    if matches!(
-        external,
-        crate::runtime_backend::RuntimeBackend::Codex
-            | crate::runtime_backend::RuntimeBackend::Claude
-            | crate::runtime_backend::RuntimeBackend::Lazar
-            | crate::runtime_backend::RuntimeBackend::Hermes
-    ) {
+    if external.is_http_sampler() {
+        let _ = crate::runtime_backend::set_http_model(external, new_id.0.as_ref());
+    }
+    if external.is_external_harness() {
         let label = external.as_str();
         let ActiveView::Agent(aid) = app.active_view else {
             return vec![];
@@ -1756,7 +1754,7 @@ pub(in crate::app::dispatch) fn set_default_model(
             crate::runtime_backend::RuntimeBackend::Hermes => {
                 crate::runtime_backend::set_hermes_model(new_id.0.as_ref())
             }
-            crate::runtime_backend::RuntimeBackend::Grok => Ok(()),
+            _ => Ok(()),
         };
         if let Err(e) = save {
             app.show_toast(&format!("Couldn't save {label} model: {e}"));

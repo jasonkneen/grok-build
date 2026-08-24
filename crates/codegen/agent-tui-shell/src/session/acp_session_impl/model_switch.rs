@@ -89,8 +89,11 @@ impl SessionActor {
                             agent_tui_agent::prompt::template::COMPACT_SYSTEM_PROMPT,
                         );
                     } else {
-                        sys.content =
-                            std::sync::Arc::<str>::from(self.agent.borrow().system_prompt());
+                        sys.content = std::sync::Arc::<str>::from(
+                            crate::agent::http_catalog::apply_system_identity(
+                                self.agent.borrow().system_prompt(),
+                            ),
+                        );
                     }
                     break;
                 }

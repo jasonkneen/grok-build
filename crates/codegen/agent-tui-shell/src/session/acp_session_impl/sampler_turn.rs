@@ -412,6 +412,19 @@ impl SessionActor {
                 }
             }
         }
+        if let Some(mut http) = crate::agent::http_catalog::sampler_config_for_process_runtime() {
+            tracing::info!(
+                model = %http.model,
+                base_url = %http.base_url,
+                has_key = http.api_key.as_deref().is_some_and(|k| !k.is_empty()),
+                "http provider overlay: using API-key sampler (not Grok session JWT)"
+            );
+            http.header_injector = Some(std::sync::Arc::new(TraceContextInjector));
+            http.client_identifier = self.client_identifier.clone();
+            http.attribution_callback = self.attribution_callback.clone();
+            http.max_retries = Some(self.max_retries);
+            return http;
+        }
         let cfg = self
             .chat_state_handle
             .get_sampling_config()
@@ -748,6 +761,31 @@ impl SessionActor {
         }
         sampler_config.idle_timeout_secs = Some(self.inference_idle_timeout.as_secs());
         self.sampler_handle.update_config(sampler_config);
+        self.apply_http_provider_identity().await;
+    }
+
+    /// Chrome can show "GPT-4.1 via Gateway" while the system prompt still
+    /// says "You are Grok 4.6 released by xAI." Rewrite that opening every
+    /// turn while an HTTP API-key runtime is active.
+    async fn apply_http_provider_identity(&self) {
+        let Some(_) = crate::agent::http_catalog::identity_opening() else {
+            return;
+        };
+        let mut conversation = self.chat_state_handle.get_conversation().await;
+        let mut changed = false;
+        for item in conversation.iter_mut() {
+            if let ConversationItem::System(sys) = item {
+                let next = crate::agent::http_catalog::apply_system_identity(&sys.content);
+                if next.as_str() != sys.content.as_ref() {
+                    sys.content = std::sync::Arc::<str>::from(next);
+                    changed = true;
+                }
+                break;
+            }
+        }
+        if changed {
+            self.chat_state_handle.replace_conversation(conversation);
+        }
     }
     /// Fold an auth remedy into a turn failure: its advice becomes the tail of
     /// the message, and its `turn_error_type` the classification the client

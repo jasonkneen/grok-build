@@ -1122,6 +1122,16 @@ impl AgentView {
             return;
         }
         self.context_state = Some(next);
+        // Catalog `totalContextTokens` wins over a stale GetSessionInfo total
+        // (the actor can keep the previous model's window across `/model`).
+        if let Some(total) = self.session.models.get_context_window().filter(|&t| t > 0)
+            && let Some(snap) = self.context_state.as_mut()
+            && snap.total != total
+        {
+            snap.total = total;
+            snap.usage_pct = agent_tui_token_estimation::usage_percentage_u8(snap.used, total);
+            snap.free_tokens = agent_tui_token_estimation::free_tokens(total, snap.used);
+        }
     }
     /// Update context state from a streaming notification carrying only
     /// `used` and `total` fields.

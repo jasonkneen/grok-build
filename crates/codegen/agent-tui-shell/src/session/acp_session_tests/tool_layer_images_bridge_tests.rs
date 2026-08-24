@@ -4,6 +4,7 @@ use super::*;
 use agent_tui_sampling_types::{ContentPart, ConversationItem};
 use agent_tui_tools::types::output::{MCPOutput, ToolOutput, ToolRunResult};
 use agent_tui_tools::util::base64_images::{ExtractedImage, IMAGE_CONTENT_PLACEHOLDER};
+use base64::Engine;
 /// 32×32 solid PNG — above vision min side/area so normalize keeps it.
 fn vision_ok_png_b64() -> String {
     use image::{ImageBuffer, Rgba};

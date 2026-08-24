@@ -618,3 +618,44 @@ fn upgrade_then_fold_through_conversation_to_chat_messages() {
         "reconstructed sibling folded onto assistant.reasoning_content"
     );
 }
+
+#[test]
+fn gemini_chat_tools_drop_additional_properties_true() {
+    let spec = ToolSpec {
+        name: "use_tool".into(),
+        description: Some("MCP".into()),
+        parameters: serde_json::json!({
+            "type": "object",
+            "properties": {
+                "tool_input": { "type": "object", "additionalProperties": true }
+            },
+            "required": ["tool_input"]
+        }),
+    };
+    let gemini: ChatCompletionRequest = ConversationRequest::from_items(vec![
+        ConversationItem::user("hi"),
+    ])
+    .with_model("google/gemini-3.1-pro-preview")
+    .with_tools(vec![spec.clone()])
+    .into();
+    let params = &gemini.tools.as_ref().unwrap()[0].function.parameters;
+    assert!(
+        params.pointer("/properties/tool_input/additionalProperties").is_none(),
+        "gemini must not send additionalProperties:true; got {params}"
+    );
+
+    let grok: ChatCompletionRequest = ConversationRequest::from_items(vec![
+        ConversationItem::user("hi"),
+    ])
+    .with_model("grok-4.6")
+    .with_tools(vec![spec])
+    .into();
+    assert_eq!(
+        grok.tools.as_ref().unwrap()[0]
+            .function
+            .parameters
+            .pointer("/properties/tool_input/additionalProperties"),
+        Some(&serde_json::Value::Bool(true)),
+        "non-gemini backends keep additionalProperties"
+    );
+}

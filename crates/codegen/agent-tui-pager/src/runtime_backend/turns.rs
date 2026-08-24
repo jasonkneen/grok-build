@@ -257,5 +257,8 @@ async fn run_external_turn_inner(
                 .map_err(|e| format!("Hermes turn failed: {e}"))?;
             Ok(result.text)
         }
+        _ => Err(
+            "internal: run_external_turn called with HTTP API-key sampler (use ACP path)".into(),
+        ),
     }
 }

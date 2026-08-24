@@ -8,8 +8,10 @@
 //! the send-prompt path to route turns without Agent TUI OAuth.
 
 use agent_client_protocol as acp;
+use agent_tui_http_providers::HttpProvider;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -22,8 +24,8 @@ pub use turns::{
     run_external_turn_keyed_with_permission,
 };
 
-/// Which harness handles user turns.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+/// Which harness or HTTP sampler handles user turns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum RuntimeBackend {
     /// Built-in Grok / xAI agent (default).
@@ -31,12 +33,33 @@ pub enum RuntimeBackend {
     Grok,
     /// Local `codex app-server` (uses ~/.codex auth).
     Codex,
-    /// Claude Agent SDK (detect-only until sidecar lands).
+    /// Claude Code CLI harness.
     Claude,
     /// Local `lazar` kernel (spawn-per-turn; providers/models owned by the kernel).
     Lazar,
     /// Local Hermes Agent CLI (`hermes chat -q`; sticky `--resume`).
     Hermes,
+    /// OpenAI Chat Completions (`OPENAI_API_KEY`).
+    #[serde(rename = "openai")]
+    OpenAI,
+    /// Anthropic Messages API (`ANTHROPIC_API_KEY`).
+    Anthropic,
+    /// OpenRouter (`OPENROUTER_API_KEY`).
+    OpenRouter,
+    /// Vercel AI Gateway (`AI_GATEWAY_API_KEY`).
+    Vercel,
+    /// Direct `api.x.ai` (`XAI_API_KEY`) — not grok.com OIDC.
+    #[serde(rename = "xai-api")]
+    XaiApi,
+    Groq,
+    Together,
+    Fireworks,
+    #[serde(rename = "deepseek")]
+    DeepSeek,
+    Mistral,
+    Google,
+    Cerebras,
+    Ollama,
 }
 
 impl RuntimeBackend {
@@ -47,27 +70,108 @@ impl RuntimeBackend {
             Self::Claude => "claude",
             Self::Lazar => "lazar",
             Self::Hermes => "hermes",
+            Self::OpenAI => "openai",
+            Self::Anthropic => "anthropic",
+            Self::OpenRouter => "openrouter",
+            Self::Vercel => "vercel",
+            Self::XaiApi => "xai-api",
+            Self::Groq => "groq",
+            Self::Together => "together",
+            Self::Fireworks => "fireworks",
+            Self::DeepSeek => "deepseek",
+            Self::Mistral => "mistral",
+            Self::Google => "google",
+            Self::Cerebras => "cerebras",
+            Self::Ollama => "ollama",
         }
     }
 
     pub fn display_name(self) -> &'static str {
+        match self.as_http() {
+            Some(p) => p.label(),
+            None => match self {
+                Self::Grok => "Grok (xAI)",
+                Self::Codex => "Codex (app-server)",
+                Self::Claude => "Claude (Agent SDK)",
+                Self::Lazar => "Lazar (kernel)",
+                Self::Hermes => "Hermes (agent)",
+                _ => self.as_str(),
+            },
+        }
+    }
+
+    pub fn turn_shape(self) -> &'static str {
         match self {
-            Self::Grok => "Grok (xAI)",
-            Self::Codex => "Codex (app-server)",
-            Self::Claude => "Claude (Agent SDK)",
-            Self::Lazar => "Lazar (kernel)",
-            Self::Hermes => "Hermes (agent)",
+            Self::Grok => "built-in sampler HTTP SSE",
+            Self::Codex => "warm codex app-server JSON-RPC",
+            Self::Claude => "claude -p + sticky resume",
+            Self::Lazar => "spawn-per-turn lazar -p stream-json",
+            Self::Hermes => "hermes chat -q -Q + sticky --resume",
+            _ => "built-in agent · API-key HTTP sampler",
+        }
+    }
+
+    /// Built-in Grok agent **or** API-key HTTP sampler (same ACP + tools).
+    pub fn is_internal_sampler(self) -> bool {
+        matches!(self, Self::Grok) || self.is_http_sampler()
+    }
+
+    pub fn is_http_sampler(self) -> bool {
+        self.as_http().is_some()
+    }
+
+    pub fn is_external_harness(self) -> bool {
+        !self.is_internal_sampler()
+    }
+
+    pub fn as_http(self) -> Option<HttpProvider> {
+        Some(match self {
+            Self::OpenAI => HttpProvider::OpenAI,
+            Self::Anthropic => HttpProvider::Anthropic,
+            Self::OpenRouter => HttpProvider::OpenRouter,
+            Self::Vercel => HttpProvider::Vercel,
+            Self::XaiApi => HttpProvider::XaiApi,
+            Self::Groq => HttpProvider::Groq,
+            Self::Together => HttpProvider::Together,
+            Self::Fireworks => HttpProvider::Fireworks,
+            Self::DeepSeek => HttpProvider::DeepSeek,
+            Self::Mistral => HttpProvider::Mistral,
+            Self::Google => HttpProvider::Google,
+            Self::Cerebras => HttpProvider::Cerebras,
+            Self::Ollama => HttpProvider::Ollama,
+            Self::Grok | Self::Codex | Self::Claude | Self::Lazar | Self::Hermes => {
+                return None;
+            }
+        })
+    }
+
+    pub fn from_http(provider: HttpProvider) -> Self {
+        match provider {
+            HttpProvider::OpenAI => Self::OpenAI,
+            HttpProvider::Anthropic => Self::Anthropic,
+            HttpProvider::OpenRouter => Self::OpenRouter,
+            HttpProvider::Vercel => Self::Vercel,
+            HttpProvider::XaiApi => Self::XaiApi,
+            HttpProvider::Groq => Self::Groq,
+            HttpProvider::Together => Self::Together,
+            HttpProvider::Fireworks => Self::Fireworks,
+            HttpProvider::DeepSeek => Self::DeepSeek,
+            HttpProvider::Mistral => Self::Mistral,
+            HttpProvider::Google => Self::Google,
+            HttpProvider::Cerebras => Self::Cerebras,
+            HttpProvider::Ollama => Self::Ollama,
         }
     }
 
     pub fn parse(s: &str) -> Option<Self> {
-        match s.trim().to_ascii_lowercase().as_str() {
+        let t = s.trim().to_ascii_lowercase();
+        match t.as_str() {
             "grok" | "xai" | "default" => Some(Self::Grok),
-            "codex" | "chatgpt" | "openai" => Some(Self::Codex),
-            "claude" | "anthropic" => Some(Self::Claude),
+            "codex" | "chatgpt" => Some(Self::Codex),
+            "claude" => Some(Self::Claude),
             "lazar" => Some(Self::Lazar),
             "hermes" => Some(Self::Hermes),
-            _ => None,
+            _ => HttpProvider::parse(&t).map(Self::from_http),
         }
     }
 
@@ -78,6 +182,19 @@ impl RuntimeBackend {
             Self::Claude,
             Self::Lazar,
             Self::Hermes,
+            Self::OpenAI,
+            Self::Anthropic,
+            Self::OpenRouter,
+            Self::Vercel,
+            Self::XaiApi,
+            Self::Groq,
+            Self::Together,
+            Self::Fireworks,
+            Self::DeepSeek,
+            Self::Mistral,
+            Self::Google,
+            Self::Cerebras,
+            Self::Ollama,
         ]
     }
 }
@@ -104,6 +221,9 @@ struct RuntimeFile {
     /// Last selected Hermes model id (`hermes chat -m`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     hermes_model: Option<String>,
+    /// Last selected model id per HTTP provider slug (`openai/gpt-4.1`).
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    http_models: HashMap<String, String>,
 }
 
 #[derive(Debug, Clone)]
@@ -113,18 +233,15 @@ struct RuntimeMem {
     claude_model: Option<String>,
     lazar_model: Option<String>,
     hermes_model: Option<String>,
+    http_models: HashMap<String, String>,
 }
 
 static MEM: RwLock<Option<RuntimeMem>> = RwLock::new(None);
 
-/// Last live catalog per vendor. One shared slot used to paint Claude with
-/// leftover Codex ids (and the reverse) after `/runtime`.
+/// Last live catalog per non-Grok runtime (harness + HTTP sampler).
 #[derive(Default)]
 struct VendorCatalogs {
-    codex: Option<crate::acp::model_state::ModelState>,
-    claude: Option<crate::acp::model_state::ModelState>,
-    lazar: Option<crate::acp::model_state::ModelState>,
-    hermes: Option<crate::acp::model_state::ModelState>,
+    by_backend: HashMap<RuntimeBackend, crate::acp::model_state::ModelState>,
 }
 
 static VENDOR_CATALOGS: OnceLock<RwLock<VendorCatalogs>> = OnceLock::new();
@@ -139,50 +256,28 @@ fn grok_stash_lock() -> &'static RwLock<Option<crate::acp::model_state::ModelSta
     GROK_STASH.get_or_init(|| RwLock::new(None))
 }
 
-fn vendor_slot_mut(
-    map: &mut VendorCatalogs,
-    backend: RuntimeBackend,
-) -> Option<&mut Option<crate::acp::model_state::ModelState>> {
-    match backend {
-        RuntimeBackend::Codex => Some(&mut map.codex),
-        RuntimeBackend::Claude => Some(&mut map.claude),
-        RuntimeBackend::Lazar => Some(&mut map.lazar),
-        RuntimeBackend::Hermes => Some(&mut map.hermes),
-        RuntimeBackend::Grok => None,
-    }
-}
-
-fn vendor_slot<'a>(
-    map: &'a VendorCatalogs,
-    backend: RuntimeBackend,
-) -> Option<&'a crate::acp::model_state::ModelState> {
-    match backend {
-        RuntimeBackend::Codex => map.codex.as_ref(),
-        RuntimeBackend::Claude => map.claude.as_ref(),
-        RuntimeBackend::Lazar => map.lazar.as_ref(),
-        RuntimeBackend::Hermes => map.hermes.as_ref(),
-        RuntimeBackend::Grok => None,
-    }
-}
-
 /// Remember a vendor catalog for restore / `/model` while that addon is active.
 pub fn store_vendor_catalog(
     backend: RuntimeBackend,
     state: crate::acp::model_state::ModelState,
 ) {
-    if let Ok(mut g) = vendor_catalogs().write()
-        && let Some(slot) = vendor_slot_mut(&mut g, backend)
-    {
-        *slot = Some(state);
+    if backend == RuntimeBackend::Grok {
+        return;
+    }
+    if let Ok(mut g) = vendor_catalogs().write() {
+        g.by_backend.insert(backend, state);
     }
 }
 
 /// Last catalog fetched for `backend`, if any.
 pub fn vendor_catalog(backend: RuntimeBackend) -> Option<crate::acp::model_state::ModelState> {
+    if backend == RuntimeBackend::Grok {
+        return None;
+    }
     vendor_catalogs()
         .read()
         .ok()
-        .and_then(|g| vendor_slot(&g, backend).cloned())
+        .and_then(|g| g.by_backend.get(&backend).cloned())
 }
 
 /// Cached Codex catalog (back-compat alias).
@@ -224,6 +319,7 @@ fn load_mem() -> RuntimeMem {
         claude_model: file.claude_model,
         lazar_model: file.lazar_model,
         hermes_model: file.hermes_model,
+        http_models: file.http_models,
     };
     // Persist product-forced default when no runtime.toml yet, or when lock rewrote active.
     if !exists || mem.active != file.active {
@@ -233,12 +329,28 @@ fn load_mem() -> RuntimeMem {
             claude_model: mem.claude_model.clone(),
             lazar_model: mem.lazar_model.clone(),
             hermes_model: mem.hermes_model.clone(),
+            http_models: mem.http_models.clone(),
         });
     }
     if let Ok(mut g) = MEM.write() {
         *g = Some(mem.clone());
     }
+    sync_http_process(&mem);
     mem
+}
+
+fn sync_http_process(mem: &RuntimeMem) {
+    if let Some(p) = mem.active.as_http() {
+        let catalog = mem
+            .http_models
+            .get(p.slug())
+            .cloned()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| p.catalog_id(p.default_model_id()));
+        agent_tui_http_providers::set_process_runtime(p, Some(catalog));
+    } else {
+        agent_tui_http_providers::clear_process_runtime();
+    }
 }
 
 fn store_mem(mem: RuntimeMem) -> Result<(), String> {
@@ -248,10 +360,15 @@ fn store_mem(mem: RuntimeMem) -> Result<(), String> {
         claude_model: mem.claude_model.clone(),
         lazar_model: mem.lazar_model.clone(),
         hermes_model: mem.hermes_model.clone(),
+        http_models: mem.http_models.clone(),
     })?;
     if let Ok(mut g) = MEM.write() {
-        *g = Some(mem);
+        *g = Some(mem.clone());
+        drop(g);
+        sync_http_process(&mem);
+        return Ok(());
     }
+    sync_http_process(&mem);
     Ok(())
 }
 
@@ -381,10 +498,38 @@ pub fn set_hermes_model(model_id: impl Into<String>) -> Result<(), String> {
     Ok(())
 }
 
+/// Selected HTTP-provider catalog id (`openai/gpt-4.1`) if `backend` is a sampler.
+pub fn http_model(backend: RuntimeBackend) -> Option<String> {
+    let p = backend.as_http()?;
+    load_mem()
+        .http_models
+        .get(p.slug())
+        .cloned()
+        .filter(|s| !s.is_empty())
+}
+
+/// Persist HTTP-provider model selection.
+pub fn set_http_model(backend: RuntimeBackend, model_id: impl Into<String>) -> Result<(), String> {
+    let Some(p) = backend.as_http() else {
+        return Err("not an HTTP API-key runtime".into());
+    };
+    let model_id = model_id.into();
+    if model_id.is_empty() {
+        return Err("empty HTTP model id".into());
+    }
+    let mut mem = load_mem();
+    mem.http_models.insert(p.slug().to_string(), model_id.clone());
+    store_mem(mem)?;
+    sync_catalog_current(backend, &model_id);
+    Ok(())
+}
+
 fn sync_catalog_current(backend: RuntimeBackend, model_id: &str) {
+    if backend == RuntimeBackend::Grok {
+        return;
+    }
     if let Ok(mut g) = vendor_catalogs().write()
-        && let Some(slot) = vendor_slot_mut(&mut g, backend)
-        && let Some(state) = slot
+        && let Some(state) = g.by_backend.get_mut(&backend)
     {
         let id = acp::ModelId::new(Arc::from(model_id));
         if state.available.contains_key(&id) {
@@ -422,6 +567,10 @@ pub fn status_list() -> Vec<RuntimeStatus> {
                 RuntimeBackend::Claude => claude_status(),
                 RuntimeBackend::Lazar => lazar_status(),
                 RuntimeBackend::Hermes => hermes_status(),
+                other => other
+                    .as_http()
+                    .map(HttpProvider::ready)
+                    .unwrap_or((false, "unknown".into())),
             };
             RuntimeStatus {
                 backend,
@@ -639,6 +788,7 @@ pub fn chrome_after_runtime_switch(
             .unwrap_or_else(|| model_state_from_lazar_active(lazar_model().as_deref())),
         RuntimeBackend::Hermes => vendor_catalog(RuntimeBackend::Hermes)
             .unwrap_or_else(|| model_state_from_hermes_active(hermes_model().as_deref())),
+        other => vendor_catalog(other).unwrap_or_else(|| model_state_from_http_provider(other)),
     }
 }
 
@@ -877,6 +1027,77 @@ pub fn model_state_from_hermes_active(
     state.update_catalog(available);
     state.set_current(model_id, None);
     state
+}
+
+/// Static HTTP-provider catalog (used as chrome before / instead of a live fetch).
+pub fn model_state_from_http_provider(backend: RuntimeBackend) -> crate::acp::model_state::ModelState {
+    let Some(provider) = backend.as_http() else {
+        return crate::acp::model_state::ModelState::default();
+    };
+    model_state_from_http_models(
+        provider,
+        &provider.models(),
+        http_model(backend).as_deref(),
+    )
+}
+
+fn model_state_from_http_models(
+    provider: HttpProvider,
+    models: &[agent_tui_http_providers::HttpModel],
+    preferred: Option<&str>,
+) -> crate::acp::model_state::ModelState {
+    agent_tui_http_providers::store_merged_models(provider, models.to_vec());
+    let mut available: IndexMap<acp::ModelId, acp::ModelInfo> = IndexMap::new();
+    for m in models {
+        let catalog = provider.catalog_id(&m.id);
+        let id = acp::ModelId::new(Arc::from(catalog.as_str()));
+        let mut meta = serde_json::Map::new();
+        meta_with_context_window(&mut meta, Some(m.context_window));
+        let info = acp::ModelInfo::new(id.clone(), m.name.clone()).meta(Some(meta));
+        available.insert(id, info);
+    }
+    let preferred_id = preferred
+        .map(|s| acp::ModelId::new(Arc::from(s)))
+        .filter(|id| available.contains_key(id));
+    let default_catalog = provider.catalog_id(provider.default_model_id());
+    let default_id = acp::ModelId::new(Arc::from(default_catalog.as_str()));
+    let current = preferred_id
+        .or_else(|| available.contains_key(&default_id).then_some(default_id))
+        .or_else(|| available.keys().next().cloned());
+    let mut state = crate::acp::model_state::ModelState::default();
+    state.update_catalog(available);
+    if let Some(id) = current {
+        state.set_current(id, None);
+    }
+    state
+}
+
+/// Load HTTP-provider models: baked-in defaults, then `/v1/models` when a key is set.
+pub async fn refresh_http_models(
+    backend: RuntimeBackend,
+) -> Result<crate::acp::model_state::ModelState, String> {
+    let provider = backend
+        .as_http()
+        .ok_or_else(|| "not an HTTP API-key runtime".to_string())?;
+    let (ready, detail) = provider.ready();
+    if provider.key_required() && !ready {
+        return Err(detail);
+    }
+    let mut models = provider.models();
+    if let Some(key) = provider.resolve_api_key()
+        && let Ok(live) = agent_tui_http_providers::fetch_live_models(provider, Some(&key)).await
+    {
+        models = agent_tui_http_providers::merge_live(models, live);
+    }
+    let preferred = http_model(backend);
+    let state = model_state_from_http_models(provider, &models, preferred.as_deref());
+    if http_model(backend).is_none()
+        && let Some(id) = state.current_model_id_str()
+    {
+        let _ = set_http_model(backend, id);
+    }
+    store_vendor_catalog(backend, state.clone());
+    Ok(state)
 }
 
 /// Build ModelState from Claude discovery (cache + known aliases).

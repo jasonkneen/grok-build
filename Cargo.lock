@@ -701,6 +701,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "agent-tui-http-providers"
+version = "0.1.0"
+dependencies = [
+ "reqwest 0.12.24",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "agent-tui-hunk-tracker"
 version = "0.1.0"
 dependencies = [
@@ -897,6 +907,7 @@ dependencies = [
  "agent-tui-foreign-sessions",
  "agent-tui-hermes-runtime",
  "agent-tui-hooks-plugins-types",
+ "agent-tui-http-providers",
  "agent-tui-lazar-runtime",
  "agent-tui-markdown",
  "agent-tui-mermaid",
@@ -1340,6 +1351,7 @@ dependencies = [
  "agent-tui-hooks",
  "agent-tui-hooks-plugins-types",
  "agent-tui-http",
+ "agent-tui-http-providers",
  "agent-tui-hunk-tracker",
  "agent-tui-interjection-core",
  "agent-tui-mcp",

@@ -43,6 +43,7 @@ Prefer **vendor harnesses + local login**, not Agent TUI OAuth:
 | Grok | Existing sampler HTTP SSE | Existing OIDC / API key |
 | Lazar | **`lazar -p` stream-json** (spawn-per-turn; `agent-tui-lazar-runtime`) | Kernel providers (`lazar-env.sh` / `LAZAR_MODEL`) |
 | Hermes | **`hermes chat -q -Q`** (spawn-per-turn; `agent-tui-hermes-runtime`) | Hermes config / auth (`~/.hermes`) |
+| HTTP API-key | Built-in sampler (`agent-tui-http-providers`) | `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / `OPENROUTER_API_KEY` / `AI_GATEWAY_API_KEY` / … |
 
 - Detect helpers: `agent_tui_shell::auth::local_cli` (Claude first)
 - Codex app-server client: `agent-tui-codex-runtime` (`CodexRuntimePool`, warm + idle timeout)

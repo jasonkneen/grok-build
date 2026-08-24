@@ -91,6 +91,10 @@ pub fn builtin_commands() -> Vec<Arc<dyn SlashCommand>> {
         // Per turn.
         Arc::new(effort::EffortCommand),
         Arc::new(model::ModelCommand),
+        // Multi-addon: switch runtime (/runtime, aliases /provider, /rt).
+        // Fork-only — remmerge of this vec has dropped it before; keep the
+        // lookup tests below so a missing insert fails CI.
+        Arc::new(runtime::RuntimeCommand),
         Arc::new(context::ContextCommand),
         Arc::new(compact::CompactCommand),
         Arc::new(fork::ForkCommand),
@@ -221,6 +225,10 @@ mod tests {
         assert!(reg.get("new").is_some());
         assert!(reg.get("compact").is_some());
         assert!(reg.get("model").is_some());
+        assert!(
+            reg.get("runtime").is_some(),
+            "/runtime must stay in builtin_commands()"
+        );
         assert!(reg.get("home").is_some());
         assert!(reg.get("view-plan").is_some());
         reg.set_available_tools(std::collections::HashSet::from([
@@ -259,6 +267,11 @@ mod tests {
         assert!(reg.get("exit").is_some());
         assert!(reg.get("clear").is_some());
         assert!(reg.get("m").is_some());
+        assert!(
+            reg.get("provider").is_some(),
+            "/provider is an alias of /runtime"
+        );
+        assert!(reg.get("rt").is_some(), "/rt is an alias of /runtime");
         assert!(reg.get("welcome").is_some());
         assert!(reg.get("show-plan").is_some());
         assert!(reg.get("plan-view").is_some());

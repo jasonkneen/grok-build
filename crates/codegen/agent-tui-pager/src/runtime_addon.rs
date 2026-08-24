@@ -27,62 +27,37 @@ pub struct RuntimeAddon {
 }
 
 /// Full catalog of addons linked into this build (before product filtering).
-pub fn catalog() -> &'static [RuntimeAddon] {
-    &CATALOG
+pub fn catalog() -> Vec<RuntimeAddon> {
+    RuntimeBackend::all().iter().copied().map(catalog_entry).collect()
 }
 
-const CATALOG: [RuntimeAddon; 5] = [
+fn catalog_entry(id: RuntimeBackend) -> RuntimeAddon {
     RuntimeAddon {
-        id: RuntimeBackend::Grok,
-        slug: "grok",
-        label: "Grok (xAI)",
-        turn_shape: "built-in sampler HTTP SSE",
-    },
-    RuntimeAddon {
-        id: RuntimeBackend::Codex,
-        slug: "codex",
-        label: "Codex (app-server)",
-        turn_shape: "warm codex app-server JSON-RPC",
-    },
-    RuntimeAddon {
-        id: RuntimeBackend::Claude,
-        slug: "claude",
-        label: "Claude (CLI harness)",
-        turn_shape: "claude -p + sticky resume",
-    },
-    RuntimeAddon {
-        id: RuntimeBackend::Lazar,
-        slug: "lazar",
-        label: "Lazar (kernel)",
-        turn_shape: "spawn-per-turn lazar -p stream-json",
-    },
-    RuntimeAddon {
-        id: RuntimeBackend::Hermes,
-        slug: "hermes",
-        label: "Hermes (agent)",
-        turn_shape: "hermes chat -q -Q + sticky --resume",
-    },
-];
+        id,
+        slug: id.as_str(),
+        label: id.display_name(),
+        turn_shape: id.turn_shape(),
+    }
+}
 
 /// Addons visible under the current product profile.
 pub fn enabled() -> Vec<RuntimeAddon> {
     let allowed = product_profile::enabled_runtimes();
     catalog()
-        .iter()
-        .copied()
+        .into_iter()
         .filter(|a| allowed.contains(&a.id))
         .collect()
 }
 
 /// Look up addon meta by backend id.
 pub fn get(id: RuntimeBackend) -> Option<RuntimeAddon> {
-    catalog().iter().copied().find(|a| a.id == id)
+    catalog().into_iter().find(|a| a.id == id)
 }
 
 /// Active addon (product-resolved runtime).
 pub fn active() -> RuntimeAddon {
     let id = crate::runtime_backend::active();
-    get(id).unwrap_or(CATALOG[0])
+    get(id).unwrap_or_else(|| catalog_entry(RuntimeBackend::Grok))
 }
 
 /// Human one-liner for status / docs.

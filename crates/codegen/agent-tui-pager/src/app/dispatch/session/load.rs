@@ -1176,7 +1176,7 @@ pub(in crate::app::dispatch) fn handle_session_loaded(
         effects.extend(
             crate::app::dispatch::session::lifecycle::vendor_catalog_refresh_effects(),
         );
-        if crate::runtime_backend::active() == crate::runtime_backend::RuntimeBackend::Grok
+        if crate::runtime_backend::active().is_internal_sampler()
             && let Some(switch) = deferred
         {
             agent.session.model_switch_pending = true;

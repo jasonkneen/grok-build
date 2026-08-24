@@ -150,6 +150,7 @@ agent-tui-compaction-transcript = { workspace = true }
 agent-tui-compaction = { path = "../../common/agent-tui-compaction" }
 agent-tui-extra-ca = { workspace = true }
 agent-tui-sampler = { path = "../agent-tui-sampler" }
+agent-tui-http-providers = { workspace = true }
 # Session FTS search; owns this crate's only rusqlite/bundled-SQLite use.
 agent-tui-session-search = { workspace = true }
 agent-tui-token-estimation = { workspace = true }

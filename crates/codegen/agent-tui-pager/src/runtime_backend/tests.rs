@@ -7,7 +7,7 @@ fn parse_runtime_aliases() {
     assert_eq!(RuntimeBackend::parse("grok"), Some(RuntimeBackend::Grok));
     assert_eq!(RuntimeBackend::parse("xai"), Some(RuntimeBackend::Grok));
     assert_eq!(RuntimeBackend::parse("codex"), Some(RuntimeBackend::Codex));
-    assert_eq!(RuntimeBackend::parse("openai"), Some(RuntimeBackend::Codex));
+    assert_eq!(RuntimeBackend::parse("openai"), Some(RuntimeBackend::OpenAI));
     assert_eq!(
         RuntimeBackend::parse("claude"),
         Some(RuntimeBackend::Claude)
@@ -19,8 +19,12 @@ fn parse_runtime_aliases() {
     );
     assert_eq!(
         RuntimeBackend::parse("anthropic"),
-        Some(RuntimeBackend::Claude)
+        Some(RuntimeBackend::Anthropic)
     );
+    assert_eq!(RuntimeBackend::parse("chatgpt"), Some(RuntimeBackend::Codex));
+    assert_eq!(RuntimeBackend::parse("openrouter"), Some(RuntimeBackend::OpenRouter));
+    assert_eq!(RuntimeBackend::parse("ai-gateway"), Some(RuntimeBackend::Vercel));
+    assert_eq!(RuntimeBackend::parse("xai-api"), Some(RuntimeBackend::XaiApi));
     assert_eq!(RuntimeBackend::parse("nope"), None);
 }
 
@@ -31,6 +35,33 @@ fn compiled_runtime_registry_is_unique_and_round_trips() {
         assert!(slugs.insert(runtime.as_str()));
         assert_eq!(RuntimeBackend::parse(runtime.as_str()), Some(*runtime));
     }
+}
+
+#[test]
+fn http_provider_chrome_uses_prefixed_catalog_ids() {
+    let state = model_state_from_http_provider(RuntimeBackend::OpenAI);
+    let gpt = acp::ModelId::new(std::sync::Arc::from("openai/gpt-4.1"));
+    assert!(state.available.contains_key(&gpt));
+    assert_eq!(state.current.as_ref(), Some(&gpt));
+    assert!(RuntimeBackend::OpenAI.is_internal_sampler());
+    assert!(!RuntimeBackend::OpenAI.is_external_harness());
+    assert!(RuntimeBackend::Codex.is_external_harness());
+}
+
+#[test]
+fn http_catalog_context_window_changes_per_model() {
+    let mut state = model_state_from_http_provider(RuntimeBackend::Vercel);
+    let gpt = acp::ModelId::new(std::sync::Arc::from("vercel/openai/gpt-4.1"));
+    let sonnet = acp::ModelId::new(std::sync::Arc::from(
+        "vercel/anthropic/claude-sonnet-4.5",
+    ));
+    let gemini = acp::ModelId::new(std::sync::Arc::from("vercel/google/gemini-2.5-pro"));
+    assert_eq!(state.current.as_ref(), Some(&gpt));
+    assert_eq!(state.get_context_window(), Some(1_047_576));
+    state.set_current(sonnet, None);
+    assert_eq!(state.get_context_window(), Some(200_000));
+    state.set_current(gemini, None);
+    assert_eq!(state.get_context_window(), Some(1_048_576));
 }
 
 #[test]

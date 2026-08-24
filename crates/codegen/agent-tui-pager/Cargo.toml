@@ -7,6 +7,7 @@ authors = ["xAI"]
 
 [dependencies]
 agent-tui-hermes-runtime = { workspace = true }
+agent-tui-http-providers = { workspace = true }
 agent-tui-lazar-runtime = { workspace = true }
 agent-tui-claude-runtime = { workspace = true }
 agent-tui-codex-runtime = { workspace = true }

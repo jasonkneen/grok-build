@@ -917,15 +917,10 @@ pub(crate) fn dispatch(action: Action, app: &mut AppView) -> Vec<Effect> {
         }
         Action::NextModel => vec![],
         Action::SwitchModel { model_id, effort } => {
-            // External runtimes: local selection only (no Grok ACP switch).
-            match crate::runtime_backend::active() {
-                crate::runtime_backend::RuntimeBackend::Codex
-                | crate::runtime_backend::RuntimeBackend::Claude
-                | crate::runtime_backend::RuntimeBackend::Lazar
-                | crate::runtime_backend::RuntimeBackend::Hermes => {
-                    return super::settings::setters::set_default_model(app, model_id);
-                }
-                crate::runtime_backend::RuntimeBackend::Grok => {}
+            // External harnesses: local selection only (no ACP switch).
+            // HTTP API-key samplers use ACP like Grok.
+            if crate::runtime_backend::active().is_external_harness() {
+                return super::settings::setters::set_default_model(app, model_id);
             }
             let ActiveView::Agent(id) = app.active_view else {
                 return vec![];
@@ -962,13 +957,20 @@ pub(crate) fn dispatch(action: Action, app: &mut AppView) -> Vec<Effect> {
                     }]
                 };
             };
+            let prev_model = agent.session.models.current.clone();
+            agent.session.models.set_current(model_id.clone(), effort);
+            agent.sync_context_window_from_model();
+            let runtime = crate::runtime_backend::active();
+            if runtime.is_http_sampler() {
+                let _ = crate::runtime_backend::set_http_model(runtime, model_id.0.as_ref());
+            }
             agent.session.model_switch_pending = true;
             vec![Effect::SwitchModel {
                 agent_id: id,
                 session_id,
                 model_id,
                 effort,
-                prev_model_id: None,
+                prev_model_id: prev_model,
             }]
         }
         Action::AnnouncementsHide => {
@@ -1223,6 +1225,11 @@ pub(crate) fn dispatch(action: Action, app: &mut AppView) -> Vec<Effect> {
                         crate::runtime_backend::RuntimeBackend::Hermes => {
                             "Runtime: Hermes — config default model".to_string()
                         }
+                        other => format!(
+                            "Runtime: {} — built-in agent · {}",
+                            other.display_name(),
+                            other.as_http().map(|p| p.base_url()).unwrap_or(other.as_str())
+                        ),
                     };
                     app.show_toast(&note);
                     if let Some(agent) = get_active_agent_mut(app) {
@@ -1244,6 +1251,8 @@ pub(crate) fn dispatch(action: Action, app: &mut AppView) -> Vec<Effect> {
                             vec![Effect::RefreshHermesModels]
                         }
                         crate::runtime_backend::RuntimeBackend::Grok => vec![],
+                        other if other.is_http_sampler() => vec![Effect::RefreshHttpModels],
+                        _ => vec![],
                     };
                 }
                 Err(e) => {
@@ -1256,6 +1265,7 @@ pub(crate) fn dispatch(action: Action, app: &mut AppView) -> Vec<Effect> {
         Action::RefreshClaudeModels => vec![Effect::RefreshClaudeModels],
         Action::RefreshLazarModels => vec![Effect::RefreshLazarModels],
         Action::RefreshHermesModels => vec![Effect::RefreshHermesModels],
+        Action::RefreshHttpModels => vec![Effect::RefreshHttpModels],
         Action::Login => dispatch_login(app),
         Action::CancelLogin => dispatch_cancel_login(app),
         Action::SubmitAuthCode(code) => dispatch_submit_auth_code(app, code),
